@@ -1,0 +1,9 @@
+{
+  "control": {
+    "module": "buf.build/prokrust/control",
+    "commit": "92e6761fccc14994bafa43be7758cc1e",
+    "repository": "https://github.com/prokrust-ai/control-proto",
+    "tag": "v0.6.0-rc.5",
+    "revision": "72890eda661cc158532c3143100f9769a52c205b"
+  }
+}

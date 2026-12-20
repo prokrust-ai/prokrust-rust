@@ -7,14 +7,12 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 ## Read a workspace
 
 With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
-and enable the Tokio runtime. The workspace read below works with `0.2.0`.
-The typed authoring API on `main` is a breaking change since that release.
-To use the typed examples, replace the `prokrust` dependency with
-`prokrust = { path = "../prokrust-rust" }` for a sibling checkout.
+and enable the Tokio runtime. Version `0.3.0` supports all 121 control
+operations and includes typed resource specs and connector selectors.
 
 ```toml
 [dependencies]
-prokrust = "=0.2.0"
+prokrust = "=0.3.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -57,6 +55,10 @@ stores cookies, reads kubeconfig or opens a login flow. Use
 
 ## Author typed resources
 
+**Upgrading from 0.2.0** requires changing authoring calls. Replace raw
+JSON specs and connector bytes with types from `prokrust::models`. Use
+`RetryResources` for resource overrides and `Selector` for discovery.
+
 Each create, preview and full replacement accepts its matching
 `prokrust::models` spec. Constructors take required fields. Set optional
 fields to `Some(value)` to send them, including explicit zero or false.
@@ -90,7 +92,8 @@ upgrade the client before editing. Status remains available on the original
 
 ## Prepare training inputs
 
-Run the `cargo run --example` commands below from this checkout.
+Run the `cargo run --example` commands below from a checkout of
+[the v0.3.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.3.0).
 For the [Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
 disposable workspace with Synthetic enabled, compute, artifact storage and
 KSA permission to discover providers, create inputs and read their status.

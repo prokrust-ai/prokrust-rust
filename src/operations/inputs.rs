@@ -9,7 +9,7 @@ use crate::{Client, Error, ErrorCode, Result, v1alpha1::rpc::*, v1alpha1::*};
 
 const SELECTOR_LIMIT: usize = 64 * 1024;
 
-fn connection_type(kind: &ConnectionType) -> Result<ConnectionType> {
+pub(super) fn connection_type(kind: &ConnectionType) -> Result<ConnectionType> {
     if kind.api_version.trim().is_empty() || kind.kind.trim().is_empty() {
         return Err(Error::Invalid(
             "connection API version and kind are required",

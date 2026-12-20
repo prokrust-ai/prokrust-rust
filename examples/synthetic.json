@@ -1,0 +1,168 @@
+{
+  "fixture": {
+    "seed": 42,
+    "partitions": 2,
+    "rowsPerPartition": 64
+  },
+  "events": {
+    "source": {
+      "connectionRef": {
+        "apiVersion": "sources.prokrust.ai/v1beta1",
+        "kind": "SyntheticConnection",
+        "name": "fixture"
+      },
+      "selector": {
+        "schemaVersion": "v1",
+        "config": {
+          "dataset": "events"
+        }
+      }
+    },
+    "columns": [
+      {
+        "name": "event_id",
+        "physicalType": "Utf8",
+        "semanticType": "Id",
+        "feature": false
+      },
+      {
+        "name": "reading",
+        "physicalType": "Float64",
+        "semanticType": "Numerical",
+        "feature": false
+      }
+    ],
+    "primaryKey": "event_id",
+    "featureTimePolicy": "Static",
+    "ingestion": {
+      "columns": [
+        {
+          "name": "reading",
+          "source": {
+            "name": "value"
+          }
+        }
+      ]
+    }
+  },
+  "reference": {
+    "source": {
+      "connectionRef": {
+        "apiVersion": "sources.prokrust.ai/v1beta1",
+        "kind": "SyntheticConnection",
+        "name": "fixture"
+      },
+      "selector": {
+        "schemaVersion": "v1",
+        "config": {
+          "dataset": "events"
+        }
+      }
+    },
+    "columns": [
+      {
+        "name": "event_id",
+        "physicalType": "Utf8",
+        "semanticType": "Id",
+        "feature": false
+      },
+      {
+        "name": "day",
+        "physicalType": "Utf8",
+        "semanticType": "Categorical",
+        "feature": true
+      }
+    ],
+    "primaryKey": "event_id",
+    "featureTimePolicy": "Static",
+    "ingestion": {
+      "columns": [
+        {
+          "name": "day",
+          "source": {
+            "name": "event_time"
+          }
+        }
+      ]
+    }
+  },
+  "event-graph": {
+    "tables": {
+      "events": {
+        "tableRef": {
+          "name": "events"
+        }
+      },
+      "reference": {
+        "tableRef": {
+          "name": "reference"
+        }
+      }
+    },
+    "relations": [
+      {
+        "name": "events-reference",
+        "source": {
+          "table": "events",
+          "column": "event_id"
+        },
+        "destination": {
+          "table": "reference",
+          "column": "event_id"
+        },
+        "missingDestination": "Error"
+      }
+    ]
+  },
+  "predict-reading": {
+    "graphRef": {
+      "name": "event-graph"
+    },
+    "pql": "PREDICT events.reading FOR EACH events.event_id"
+  },
+  "event-data": {
+    "graphRef": {
+      "name": "event-graph"
+    },
+    "coverage": {
+      "completeThrough": "2026-02-01T00:00:00Z"
+    },
+    "tables": {
+      "events": {
+        "snapshotTemplate": {
+        }
+      },
+      "reference": {
+        "snapshotTemplate": {
+        }
+      }
+    },
+    "execution": {
+      "maxConcurrentTableBuilds": 1,
+      "tableResources": {
+        "requests": {
+          "cpu": "250m",
+          "memory": "512Mi",
+          "ephemeral-storage": "512Mi"
+        },
+        "limits": {
+          "cpu": "1",
+          "memory": "2Gi",
+          "ephemeral-storage": "2Gi"
+        }
+      },
+      "graphResources": {
+        "requests": {
+          "cpu": "250m",
+          "memory": "512Mi",
+          "ephemeral-storage": "512Mi"
+        },
+        "limits": {
+          "cpu": "1",
+          "memory": "2Gi",
+          "ephemeral-storage": "2Gi"
+        }
+      }
+    }
+  }
+}

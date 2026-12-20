@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+python3 -B scripts/test_release.py
 python3 scripts/generate.py --check
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings

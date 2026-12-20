@@ -1,12 +1,13 @@
 //! Run against a disposable workspace with the Synthetic fixture prepared.
 use std::{
+    collections::BTreeMap,
     env,
     error::Error,
     time::{Duration, Instant},
 };
 
-use prokrust::{Client, TokenSource};
-use serde_json::{Value, json};
+use prokrust::{Client, TokenSource, models::*};
+use serde_json::Value;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -27,22 +28,48 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("event-data is not ready at its current generation".into());
     }
 
-    let graph = json!({"kind":"SnapshotPreparation", "name":"event-data"});
-    let resources = json!({
-        "requests":{"cpu":"250m","memory":"512Mi","ephemeral-storage":"512Mi"},
-        "limits":{"cpu":"500m","memory":"2Gi","ephemeral-storage":"2Gi"}
-    });
-    let training_spec = json!({
-        "queryRef":{"name":"predict-reading"},
-        "graphSnapshotSource":graph,
-        "split":{"type":"HashRatio","train":0.7,"validation":0.15,"test":0.15},
-        "model":{
-            "family":"HeteroCountTimeV2","hiddenDimension":4,"layers":1,"fanout":[2],
-            "temporalStrategy":"Last","validationMetric":"Mae","dropout":0,
-            "learningRate":0.01,"batchSize":16,"maxEpochs":2,"earlyStoppingPatience":1
-        },
-        "seed":"42","evaluationMode":"Full","cpuWorkers":1,"resources":resources
-    });
+    let graph = GraphSnapshotSource::new(GraphSnapshotKind::SnapshotPreparation, &preparation.name);
+    let resources = ResourceRequirements {
+        requests: BTreeMap::from([
+            ("cpu".into(), "250m".into()),
+            ("memory".into(), "512Mi".into()),
+            ("ephemeral-storage".into(), "512Mi".into()),
+        ]),
+        limits: Some(BTreeMap::from([
+            ("cpu".into(), "500m".into()),
+            ("memory".into(), "2Gi".into()),
+            ("ephemeral-storage".into(), "2Gi".into()),
+        ])),
+    };
+    let model = TrainingModel {
+        batch_size: 16,
+        dropout: 0.0,
+        early_stopping_patience: 1,
+        family: Some(ModelFamily::HeteroCountTimeV2),
+        fanout: vec![2],
+        hidden_dimension: 4,
+        layers: 1,
+        learning_rate: 0.01,
+        max_epochs: 2,
+        temporal_strategy: TemporalStrategy::Last,
+        validation_metric: Some(ValidationMetric::Mae),
+        early_stopping_min_delta: None,
+        fanout_by_edge: None,
+        link_training: None,
+        relation_visibility: None,
+        report_ranking_metrics: None,
+        validation_interval_steps: None,
+    };
+    let mut training_spec = TrainingRunSpec::new(
+        NameRef::new("predict-reading"),
+        graph.clone(),
+        model,
+        TrainingSplit::new(SplitType::HashRatio, 0.7, 0.15, 0.15),
+        "42",
+        resources.clone(),
+    );
+    training_spec.evaluation_mode = Some(EvaluationMode::Full);
+    training_spec.cpu_workers = Some(1);
     let deadline = || Instant::now() + Duration::from_secs(1800);
     let run = client
         .create_training_run("event-model", training_spec)
@@ -53,13 +80,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let _: Value = report.parse_report()?;
     println!("Verified report {}", report.report_digest);
 
-    let prediction_spec = json!({
-        "modelSource":{"kind":"TrainingRun","name":trained.name},
-        "graphSnapshotSource":graph,
-        "population":"AllEligible",
-        "output":{"format":"Parquet","partitionCount":1},
-        "resources":resources
-    });
+    let mut prediction_spec = PredictionRunSpec::new(
+        ModelSource::new(ModelSourceKind::TrainingRun, &trained.name),
+        graph,
+        PredictionOutput::new(PredictionFormat::Parquet, 1),
+        resources,
+    );
+    prediction_spec.population = Some(PredictionPopulation::AllEligible);
     let run = client
         .create_prediction_run("event-scores", prediction_spec)
         .await?;

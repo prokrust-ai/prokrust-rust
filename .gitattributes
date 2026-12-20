@@ -1,1 +1,2 @@
 src/generated/** linguist-generated=true -whitespace
+scripts/models.json linguist-generated=true

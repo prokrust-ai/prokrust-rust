@@ -11,6 +11,7 @@ pub mod v1alpha1 {
 }
 
 mod client;
+pub mod models;
 mod operations;
 
 pub use client::{Client, ConnectError, Error, ErrorCode, Result, TokenSource};
@@ -20,5 +21,5 @@ pub use operations::{
 };
 pub use v1alpha1::{
     ActivityReference, ArtifactFile, ConnectionType, LicenseReportScope, LogTarget, Resource,
-    SourceSelector, WatchEventType,
+    WatchEventType,
 };

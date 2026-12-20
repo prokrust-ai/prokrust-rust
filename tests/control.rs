@@ -15,7 +15,7 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
-use prokrust::{Client, Error, ErrorCode, Resource, TokenSource};
+use prokrust::{Client, Error, ErrorCode, Resource, TokenSource, models::TrainingRunSpec};
 use rustls::{RootCertStore, ServerConfig, crypto::aws_lc_rs, pki_types::PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle, time::sleep};
@@ -197,6 +197,17 @@ fn resource(uid: &str, phase: &str, observed: i64) -> Value {
            "status":{"phase":phase,"observedGeneration":observed}})
 }
 
+// Public control API request examples, decoded to the exact input type of
+// each operation. Struct values travel as doubles on the Connect wire.
+fn specimen<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    let docs: Value = serde_json::from_str(include_str!("specs.json")).unwrap();
+    serde_json::from_value(docs[name].clone()).unwrap()
+}
+
+fn wire_spec(name: &str) -> Value {
+    json!(specimen::<buffa_types::Struct>(name))
+}
+
 fn original() -> Resource {
     serde_json::from_value(resource("u", "Pending", 1)).unwrap()
 }
@@ -305,14 +316,21 @@ async fn training_and_prediction_keep_uid_and_manifest_identity() {
                     "columns":[{"name":"entity_key"},{"name":"prediction"}],
                     "rows":[{},{},{},{},{}],"hasMore":true,"nextRowOffset":"5"})),
     ]).await;
-    let spec = json!({"seed":"42","future":{"items":[null, false, 9007199254740991_i64]}});
+    let mut spec: TrainingRunSpec = specimen("TrainingRunSpec");
+    spec.model.report_ranking_metrics = Some(false);
     let run = mock.client.create_training_run("run", spec).await.unwrap();
     let request = mock.request("TrainingService/CreateTrainingRun", "token-0");
     assert_eq!(request["spec"]["seed"], "42");
-    let items = &request["spec"]["future"]["items"];
-    assert_eq!(items[0], Value::Null);
-    assert_eq!(items[1], false);
-    assert_eq!(items[2].as_f64(), Some(9_007_199_254_740_991.0));
+    assert_eq!(request["spec"]["model"]["reportRankingMetrics"], false);
+    assert_eq!(
+        request["spec"]["model"]["earlyStoppingPatience"].as_f64(),
+        Some(0.0)
+    );
+    assert!(
+        request["spec"]["model"]
+            .get("validationIntervalSteps")
+            .is_none()
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     let done = mock.client.wait_training_run(&run, deadline).await.unwrap();
     mock.request("TrainingService/GetTrainingRun", "token-1");
@@ -325,7 +343,7 @@ async fn training_and_prediction_keep_uid_and_manifest_identity() {
     );
     let job = mock
         .client
-        .create_prediction_run("run", json!({"population":"AllEligible"}))
+        .create_prediction_run("run", specimen("PredictionRunSpec"))
         .await
         .unwrap();
     mock.request("PredictionService/CreatePredictionRun", "token-4");
@@ -409,7 +427,9 @@ async fn failures_preserve_codes_and_do_not_redirect_or_replay() {
     ));
     let short = c.clone().with_timeout(Duration::from_millis(100)).unwrap();
     assert!(matches!(
-        short.create_training_run("run", json!({})).await,
+        short
+            .create_training_run("run", specimen("TrainingRunSpec"))
+            .await,
         Err(Error::Deadline) | Err(Error::Rpc(_))
     ));
     assert_eq!(mock.calls.len(), 10);
@@ -481,17 +501,19 @@ async fn invalid_input_is_rejected_locally() {
     }
     let mock = Mock::new(TokenSource::callback(|| async { None }), vec![]).await;
     let c = &mock.client;
-    for spec in [
-        json!(null),
-        json!([]),
-        json!({"n": [9007199254740992_i64]}),
-        json!({"n": -9007199254740992_i64}),
-    ] {
-        assert!(matches!(
-            c.create_training_run("run", spec).await,
-            Err(Error::Invalid(_))
-        ));
-    }
+    let mut invalid: TrainingRunSpec = specimen("TrainingRunSpec");
+    invalid.model.dropout = f64::NAN;
+    assert!(matches!(
+        c.create_training_run("run", invalid).await,
+        Err(Error::Model { .. })
+    ));
+    let mut invalid: TrainingRunSpec = specimen("TrainingRunSpec");
+    invalid.model.validation_interval_steps = Some(9_007_199_254_740_992);
+    assert!(matches!(invalid.validate(), Err(Error::Invalid(_))));
+    assert!(matches!(
+        c.create_training_run("run", invalid).await,
+        Err(Error::Invalid(_))
+    ));
     assert!(matches!(
         c.get_table("events").await,
         Err(Error::TokenUnavailable)

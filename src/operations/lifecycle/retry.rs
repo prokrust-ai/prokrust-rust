@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
+use crate::models::RetryResources;
 use buffa_types::Struct;
-use serde_json::Value;
 
 use super::{ResourceKind, json_struct};
 use crate::{Client, Error, Result, v1alpha1::rpc::*, v1alpha1::*};
@@ -79,7 +79,7 @@ impl Client {
         kind: ResourceKind,
         snapshot: &Resource,
         request_id: &str,
-        resources: Option<Value>,
+        resources: Option<RetryResources>,
         placement_template: Option<&str>,
     ) -> Result<Resource> {
         self.check_active(snapshot, &snapshot.name)?;
@@ -150,7 +150,7 @@ impl Client {
         preparation: &Resource,
         command_id: &str,
         steps: &[&str],
-        overrides: BTreeMap<String, Value>,
+        overrides: BTreeMap<String, RetryResources>,
     ) -> Result<PreparationRetry> {
         self.check_write(preparation)?;
         if !(8..=64).contains(&command_id.len())

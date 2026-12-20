@@ -21,12 +21,17 @@ macro_rules! unary {
     }};
 }
 
+mod activity;
+mod diagnostics;
 mod inputs;
+mod licensing;
 mod lifecycle;
+mod resources;
 mod streams;
 
+pub use diagnostics::{DiagnosticScope, MetricQuery};
 pub use lifecycle::{CascadeDeletion, DeletionReview, PreparationRetry, ResourceKind};
-
+pub use resources::SnapshotHistory;
 pub use streams::{ResponseStream, WatchTarget};
 
 fn validate_numbers(value: &Value) -> Result<()> {
@@ -98,9 +103,9 @@ impl WaitFor {
     }
 }
 
-fn page(result: Result<ListResourcesResponse>, token: &str) -> Result<ListResourcesResponse> {
+fn page<T>(result: Result<T>, token: &str, next: impl Fn(&T) -> &str) -> Result<T> {
     match result {
-        Ok(p) if !token.is_empty() && p.next_page_token == token => Err(Error::StalledCursor),
+        Ok(p) if !token.is_empty() && next(&p) == token => Err(Error::StalledCursor),
         Err(Error::Rpc(e)) if e.code == ErrorCode::OutOfRange => Err(Error::RestartListing(e)),
         other => other,
     }
@@ -190,127 +195,6 @@ impl Client {
         )
     }
 
-    /// Read a table by Kubernetes name.
-    pub async fn get_table(&self, name: &str) -> Result<Resource> {
-        unary!(
-            self,
-            CatalogServiceClient,
-            get_table,
-            self.get_request(name)?
-        )
-    }
-
-    /// Read the existing prediction query.
-    pub async fn get_prediction_query(&self, name: &str) -> Result<Resource> {
-        unary!(
-            self,
-            CatalogServiceClient,
-            get_prediction_query,
-            self.get_request(name)?
-        )
-    }
-
-    /// Read a snapshot preparation including its status.
-    pub async fn get_snapshot_preparation(&self, name: &str) -> Result<Resource> {
-        unary!(
-            self,
-            CatalogServiceClient,
-            get_snapshot_preparation,
-            self.get_request(name)?
-        )
-    }
-
-    /// List a page of tables. Start with an empty token. Size zero chooses the server default.
-    pub async fn list_tables(&self, size: i32, token: &str) -> Result<ListResourcesResponse> {
-        page(
-            unary!(
-                self,
-                CatalogServiceClient,
-                list_tables,
-                self.list_request(size, token)?
-            ),
-            token,
-        )
-    }
-
-    /// List a page of training runs. Pass the previous next_page_token unchanged.
-    pub async fn list_training_runs(
-        &self,
-        size: i32,
-        token: &str,
-    ) -> Result<ListResourcesResponse> {
-        page(
-            unary!(
-                self,
-                TrainingServiceClient,
-                list_training_runs,
-                self.list_request(size, token)?
-            ),
-            token,
-        )
-    }
-
-    /// List a page of prediction runs. Pass the previous next_page_token unchanged.
-    pub async fn list_prediction_runs(
-        &self,
-        size: i32,
-        token: &str,
-    ) -> Result<ListResourcesResponse> {
-        page(
-            unary!(
-                self,
-                PredictionServiceClient,
-                list_prediction_runs,
-                self.list_request(size, token)?
-            ),
-            token,
-        )
-    }
-
-    /// Submit a training spec once. Reconcile uncertain outcomes by name.
-    pub async fn create_training_run(&self, name: &str, spec: Value) -> Result<Resource> {
-        let run = unary!(
-            self,
-            TrainingServiceClient,
-            create_training_run,
-            self.create_request(name, spec)?
-        )?;
-        self.check_active(&run, name)?;
-        Ok(run)
-    }
-
-    /// Submit a prediction spec once. Reconcile uncertain outcomes by name.
-    pub async fn create_prediction_run(&self, name: &str, spec: Value) -> Result<Resource> {
-        let run = unary!(
-            self,
-            PredictionServiceClient,
-            create_prediction_run,
-            self.create_request(name, spec)?
-        )?;
-        self.check_active(&run, name)?;
-        Ok(run)
-    }
-
-    /// Read the current training run for this name.
-    pub async fn get_training_run(&self, name: &str) -> Result<Resource> {
-        unary!(
-            self,
-            TrainingServiceClient,
-            get_training_run,
-            self.get_request(name)?
-        )
-    }
-
-    /// Read the current prediction run for this name.
-    pub async fn get_prediction_run(&self, name: &str) -> Result<Resource> {
-        unary!(
-            self,
-            PredictionServiceClient,
-            get_prediction_run,
-            self.get_request(name)?
-        )
-    }
-
     /// Wait for the same training run to succeed. Dropping the future stops local polling.
     pub async fn wait_training_run(&self, run: &Resource, deadline: Instant) -> Result<Resource> {
         self.wait(run, deadline, WaitFor::Succeeded, || {
@@ -373,48 +257,6 @@ impl Client {
             return Err(Error::ArtifactMismatch);
         }
         Ok(report)
-    }
-
-    /// Preview up to 100 rows using the exact manifest digest and file index from a listing.
-    pub async fn preview_prediction_run(
-        &self,
-        run: &Resource,
-        digest: &str,
-        index: u32,
-        offset: u64,
-        limit: u32,
-    ) -> Result<PreviewArtifactResponse> {
-        self.check_active(run, &run.name)?;
-        if digest.is_empty() || limit > 100 {
-            return Err(Error::Invalid(
-                "a manifest digest and row limit 0..=100 are required",
-            ));
-        }
-        let preview = unary!(
-            self,
-            PredictionServiceClient,
-            preview_prediction_run,
-            PreviewArtifactRequest {
-                namespace: run.namespace.clone(),
-                name: run.name.clone(),
-                uid: run.uid.clone(),
-                manifest_digest: digest.into(),
-                file_index: index,
-                row_offset: offset,
-                row_limit: limit,
-                ..Default::default()
-            }
-        )?;
-        if preview.manifest_digest != digest
-            || !preview.file.is_set()
-            || preview.file.index != index
-        {
-            return Err(Error::ArtifactMismatch);
-        }
-        if preview.has_more && preview.next_row_offset <= offset {
-            return Err(Error::StalledCursor);
-        }
-        Ok(preview)
     }
 }
 

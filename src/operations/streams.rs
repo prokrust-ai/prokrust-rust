@@ -170,7 +170,7 @@ macro_rules! logs {
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 const CHUNK_LIMIT: usize = 64 * 1024;
 
-fn sha256_digest(value: &str) -> bool {
+pub(super) fn sha256_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex

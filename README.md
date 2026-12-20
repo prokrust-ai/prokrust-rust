@@ -7,7 +7,9 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 ## Read a workspace
 
 With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
-and enable the Tokio runtime. The exact version pins this release candidate.
+and enable the Tokio runtime. This release candidate includes the initial
+15 workspace and run RPCs. For all 121 supported operations, use this
+checkout as a Cargo path dependency.
 
 ```toml
 [dependencies]
@@ -54,8 +56,7 @@ stores cookies, reads kubeconfig or opens a login flow. Use
 
 ## Prepare training inputs
 
-Input authoring is available from this checkout. The published `0.1.0-rc.2`
-supports the workspace and run operations below. For the full
+Input authoring is available from this checkout. For the full
 [Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
 disposable workspace with Synthetic enabled, compute, artifact storage and
 KSA permission to discover providers, create inputs and read their status.
@@ -138,6 +139,79 @@ inspection. Clean up only the resources created by your test.
 - Match `Error::Rpc(error)` to inspect the Connect code, message and
   details. Authentication failures and RBAC denials have distinct codes.
 
+## Explore a workspace
+
+The following methods are available from this checkout. Read the current
+resource before using its UID to request reports or diagnostics. Pass a
+full JSON spec to each create method. Workspace setup calls use the name
+`default` automatically.
+
+| Resource | Client methods |
+| --- | --- |
+| Workspace defaults | `create_artifact_store`, `get_artifact_store`, `create_ballista_cluster`, `get_ballista_cluster`, `create_prokrust_policy`, `get_prokrust_policy` |
+| Definitions and preparations | `list_graphs`, `list_prediction_queries`, `list_snapshot_preparations` |
+| Graph snapshots | `create_graph_snapshot`, `get_graph_snapshot`, `list_graph_snapshots` |
+| Table snapshots | `create_table_snapshot`, `get_table_snapshot`, `list_table_snapshots` |
+| Snapshot builds | `create_snapshot_build`, `get_snapshot_build`, `list_snapshot_builds` |
+| Studies | `create_training_study`, `get_training_study`, `list_training_studies` |
+| Retained models | `get_model`, `list_models`, `get_model_report` |
+| Serving | `create_inference_endpoint`, `get_inference_endpoint`, `list_inference_endpoints` |
+
+For `list_snapshot_history`, choose `ResourceKind::TableSnapshot` or
+`ResourceKind::GraphSnapshot` and either `SnapshotHistory::Parent(name)` or
+`SnapshotHistory::Orphaned`. Page size zero requests counts only. Use 1–100
+to read snapshots. For table snapshots, `get_table_snapshot_profile` returns
+statistics. Use the manifest digest and file index from
+`list_table_snapshot_files` to call `preview_table_snapshot`. For
+`get_table_snapshot_conversion_report`, pass a report index and
+`Some(manifest_digest)` for published data or `None` for the current failed
+build. Inspect `truncated` before using the samples.
+
+`list_activities` accepts kind and state filters. Pass a listed root's
+`resource_ref` to `get_activity` for its dependency graph. Some nodes may be
+planned or unavailable. Check `incomplete` and `unavailable_reason` before
+drawing conclusions. For a SnapshotBuild, TrainingRun or PredictionRun,
+call `get_activity_execution` with the owner's reference and `None` for the
+first page. Keep the same owner and returned `workflow_ref` for later pages.
+
+### Inspect training diagnostics
+
+The [read-only example](examples/diagnostics.rs) checks the original training
+UID, reads a summary and counts up to ten recent events without displaying
+their contents.
+
+```sh
+cargo run --locked --example diagnostics -- event-model "$TRAINING_RUN_UID"
+```
+
+Start with `DiagnosticScope::training_run(&run)` or
+`DiagnosticScope::model(&model)`. For a model the SDK checks the originating
+training UID in `spec.trainingRunRef`. Call
+`get_training_diagnostics_summary(scope, None)` and check availability.
+When an attempt exists, pin it with `scope.attempt(&summary.attempt_uid)`.
+Pass that scope and `Some(&summary)` for a conditional read. Reuse the full
+saved summary when `not_modified` is true.
+
+With that same attempt, use `get_training_metric_series` with `MetricQuery`
+for 1–8 recorded metrics along the `epoch`, `step` or `elapsed` axis.
+`get_training_diagnostic_events` starts at the latest events.
+`export_training_diagnostics` returns pages of JSON Lines. Start each
+operation with an empty cursor. Keep each returned cursor with its caller,
+attempt and query. Follow `has_more` for additional pages. If `resync` is
+true, discard the partial result and restart from a fresh summary.
+A poll with no new events can return the same cursor.
+
+### Read license usage
+
+Use `get_license_status(LicenseReportScope::Namespace)` for workspace usage.
+Pass the same scope and `status.snapshot_id` to `list_license_workloads`
+on every page. Check the collection and staleness flags. If the snapshot
+changes, discard partial results and fetch status again.
+Installation-wide reads require explicit `LicenseReportScope::Installation`
+and separate authorization. `get_license_activation` accepts only that
+scope and reads the existing activation. The SDK never escalates scope
+after a denial.
+
 ## Watch resources, read logs and verify downloads
 
 These methods are available from this checkout. The
@@ -205,8 +279,8 @@ the partial download.
 
 Lifecycle helpers are available from this checkout. Use the resource from
 a current read or watch. Most writes require its namespace, name, UID and
-opaque `resource_version`. Keep all four from the same read. For kinds without
-a Get helper, construct a `prokrust::Resource` from Kubernetes metadata.
+opaque `resource_version`. Keep all four from the same read. You can also
+construct a `prokrust::Resource` from Kubernetes metadata.
 
 ```rust
 let current = prokrust::Resource {
@@ -292,7 +366,7 @@ A changed inventory requires a new review and decision.
 defines 139 signatures in five services. `v1alpha1` contains generated
 messages and `v1alpha1::rpc` exposes the low-level clients. Raw clients
 require their own KSA and HTTPS configuration. The supported helpers above
-cover 66 unary and 14 server-streaming RPCs. Seven waits use existing reads.
+cover 107 unary and 14 server-streaming RPCs. Seven waits use existing reads.
 The schema's 16 legacy connection operations, `InspectSource` and
 `PreviewTable` are unimplemented. Use provider discovery for registered connections.
 
@@ -330,7 +404,7 @@ for `prokrust-ai/prokrust-rust` and `publish.yml`. The publisher reproduces
 the tested archive from the same tag and compares its SHA-256 before the
 [official action](https://github.com/rust-lang/crates-io-auth-action)
 exchanges GitHub OIDC for a short-lived publishing token. A separate job
-checks the registry checksum and compiles all four examples against
+checks the registry checksum and compiles all five examples against
 the exact published version.
 
 If publication is interrupted, rerun **all jobs** for the original tag.

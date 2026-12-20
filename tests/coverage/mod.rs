@@ -6,7 +6,7 @@ use prokrust::{
 };
 use serde_json::{Value, json};
 
-use super::{Mock, original, tokens};
+use super::{Mock, original, specimen, tokens, wire_spec};
 
 const KSA: &str = "synthetic-ksa";
 
@@ -32,11 +32,11 @@ async fn resources_use_current_identity_full_specs_and_opaque_pages() {
         9
     ]);
     let mut mock = Mock::new(tokens(), replies).await;
-    let spec = json!({"future":{"field":[null,false,"001"]}});
     macro_rules! setup {
         ($create:ident,$get:ident, $kind:literal) => {{
-            assert_eq!(mock.client.$create(spec.clone()).await.unwrap().uid, "setup");
-            assert_eq!(mock.request(concat!("CatalogService/Create", $kind), KSA), json!({"namespace":"lab","name":"default","spec":spec}));
+            let model = concat!($kind, "Spec");
+            assert_eq!(mock.client.$create(specimen(model)).await.unwrap().uid, "setup");
+            assert_eq!(mock.request(concat!("CatalogService/Create", $kind), KSA), json!({"namespace":"lab","name":"default","spec":wire_spec(model)}));
             assert_eq!(mock.client.$get().await.unwrap().name, "default");
             assert_eq!(mock.request(concat!("CatalogService/Get", $kind), KSA), json!({"namespace":"lab","name":"default"}));
         }};
@@ -53,18 +53,36 @@ async fn resources_use_current_identity_full_specs_and_opaque_pages() {
         "ProkrustPolicy"
     );
     macro_rules! create {
-        ($name:ident, $path:literal) => {{
-            assert_eq!(mock.client.$name("run", spec.clone()).await.unwrap().uid, "u");
-            assert_eq!(mock.request($path, KSA), json!({"namespace":"lab","name":"run","spec":spec}));
+        ($name:ident, $path:literal, $kind:literal) => {{
+            let model = concat!($kind, "Spec");
+            assert_eq!(mock.client.$name("run", specimen(model)).await.unwrap().uid, "u");
+            assert_eq!(mock.request($path, KSA), json!({"namespace":"lab","name":"run","spec":wire_spec(model)}));
         }};
     }
-    create!(create_graph_snapshot, "CatalogService/CreateGraphSnapshot");
-    create!(create_snapshot_build, "CatalogService/CreateSnapshotBuild");
-    create!(create_table_snapshot, "CatalogService/CreateTableSnapshot");
-    create!(create_training_study, "TrainingService/CreateTrainingStudy");
+    create!(
+        create_graph_snapshot,
+        "CatalogService/CreateGraphSnapshot",
+        "GraphSnapshot"
+    );
+    create!(
+        create_snapshot_build,
+        "CatalogService/CreateSnapshotBuild",
+        "SnapshotBuild"
+    );
+    create!(
+        create_table_snapshot,
+        "CatalogService/CreateTableSnapshot",
+        "TableSnapshot"
+    );
+    create!(
+        create_training_study,
+        "TrainingService/CreateTrainingStudy",
+        "TrainingStudy"
+    );
     create!(
         create_inference_endpoint,
-        "PredictionService/CreateInferenceEndpoint"
+        "PredictionService/CreateInferenceEndpoint",
+        "InferenceEndpoint"
     );
     macro_rules! get {
         ($name:ident, $path:literal) => {{
@@ -126,7 +144,7 @@ async fn creates_never_retry_and_resource_pages_reject_replacements_or_stalls() 
     .await;
     let client = &mock.client;
     assert!(matches!(
-        client.create_training_study("x", json!({})).await,
+        client.create_training_study("x", specimen("TrainingStudySpec")).await,
         Err(Error::Rpc(e)) if e.code == ErrorCode::Unavailable
     ));
     assert_eq!(mock.calls.len(), 1);
@@ -147,12 +165,12 @@ async fn creates_never_retry_and_resource_pages_reject_replacements_or_stalls() 
         Err(Error::RestartListing(_))
     ));
     assert!(client.list_inference_endpoints(501, "").await.is_err());
-    assert!(
-        client
-            .create_prokrust_policy(json!({"unsafe":u64::MAX}))
-            .await
-            .is_err()
-    );
+    let mut policy: prokrust::models::ProkrustPolicySpec = specimen("ProkrustPolicySpec");
+    policy.admission.graph.nodes_max = i64::MAX;
+    assert!(matches!(
+        client.create_prokrust_policy(policy).await,
+        Err(Error::Invalid(_))
+    ));
     assert_eq!(mock.calls.len(), 5);
 }
 

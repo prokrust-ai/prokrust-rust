@@ -20,6 +20,12 @@ pub use connectrpc::{ConnectError, ErrorCode};
 pub enum Error {
     #[error("invalid client input: {0}")]
     Invalid(&'static str),
+    #[error("invalid {model}{field} (schema rule {rule})")]
+    Model {
+        model: &'static str,
+        field: String,
+        rule: String,
+    },
     #[error("could not read a valid Kubernetes ServiceAccount token")]
     TokenUnavailable,
     #[error("deadline elapsed; remote work may still be running")]

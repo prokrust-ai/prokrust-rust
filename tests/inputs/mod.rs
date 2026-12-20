@@ -1,10 +1,10 @@
 //! Exercise the shipped example over Connect JSON and check provider wire boundaries.
 use std::time::{Duration, Instant};
 
-use prokrust::{ConnectionType, Error, SourceSelector, v1alpha1::CreateSourceConnectionRequest};
+use prokrust::{ConnectionType, Error, models::*, v1alpha1::CreateSourceConnectionRequest};
 use serde_json::{Value, json};
 
-use super::{Mock, original, resource, tokens};
+use super::{Mock, original, resource, specimen, tokens};
 
 #[path = "../../examples/prepare_synthetic.rs"]
 mod example;
@@ -25,12 +25,12 @@ fn catalog_request(mock: &mut Mock, method: &str, name: &str) -> Value {
 
 #[tokio::test]
 async fn synthetic_example_discovers_types_pins_uids_and_waits_for_current_inputs() {
-    // Deliberately differ from the fixture's defaults to catch hard-coded requests.
-    let kind = json!({"apiVersion":"test.example/v7","kind":"SyntheticConnection"});
+    let fixture: Value = serde_json::from_str(include_str!("synthetic.json")).unwrap();
+    let kind = json!({"apiVersion":"sources.prokrust.ai/v1beta1","kind":"SyntheticConnection"});
     let providers = json!({"providers":[{
         "id":"prokrust.ai/synthetic","enabled":true,
         "connections":[{"type":kind}],
-        "selectors":[{"schemaVersion":"older"},{"schemaVersion":"selected","defaultForNew":true}],
+        "selectors":[{"schemaVersion":"older"},{"schemaVersion":"v1","defaultForNew":true}],
         "capabilities":["probe","browse","inspect"]
     }]});
     let connection = |observed| {
@@ -110,7 +110,7 @@ async fn synthetic_example_discovers_types_pins_uids_and_waits_for_current_input
         if method == "InspectConnectorSource" {
             assert_eq!(
                 request["selector"],
-                json!({"schemaVersion":"selected","configJson":"eyJkYXRhc2V0IjoiZXZlbnRzIn0="})
+                json!({"schemaVersion":"v1","configJson":"eyJkYXRhc2V0IjoiZXZlbnRzIn0="})
             );
         }
     }
@@ -119,15 +119,17 @@ async fn synthetic_example_discovers_types_pins_uids_and_waits_for_current_input
             .then(|| catalog_request(&mut mock, "PreviewSnapshotPreparation", name));
         let create = catalog_request(&mut mock, &format!("Create{resource_type}"), name);
         let spec = &create["spec"];
+        let expected: buffa_types::Struct = serde_json::from_value(fixture[name].clone()).unwrap();
+        assert_eq!(spec, &json!(expected));
         match resource_type {
             "Table" => {
                 assert_eq!(
                     spec["source"]["connectionRef"],
-                    json!({"apiVersion":"test.example/v7","kind":"SyntheticConnection","name":"fixture"})
+                    json!({"apiVersion":"sources.prokrust.ai/v1beta1","kind":"SyntheticConnection","name":"fixture"})
                 );
                 assert_eq!(
                     spec["source"]["selector"],
-                    json!({"schemaVersion":"selected","config":{"dataset":"events"}})
+                    json!({"schemaVersion":"v1","config":{"dataset":"events"}})
                 );
             }
             "Graph" => assert_eq!(spec["tables"]["reference"]["tableRef"]["name"], "reference"),
@@ -150,8 +152,8 @@ async fn synthetic_example_discovers_types_pins_uids_and_waits_for_current_input
 
 fn connection_type() -> ConnectionType {
     ConnectionType {
-        api_version: "sample.example/v1".into(),
-        kind: "SampleConnection".into(),
+        api_version: "sources.prokrust.ai/v1beta1".into(),
+        kind: "SyntheticConnection".into(),
         ..Default::default()
     }
 }
@@ -179,12 +181,14 @@ async fn connection_pages_and_nested_browse_preserve_opaque_bytes() {
     let kind = connection_type();
     let connection = mock
         .client
-        .create_source_connection(&kind, "run", br#"{"sequence":18446744073709551615}"#)
+        .create_source_connection(&kind, "run", SyntheticConnectionSpec::new(42, 2, 64))
         .await
         .unwrap();
+    let req: CreateSourceConnectionRequest =
+        serde_json::from_value(provider_request(&mut mock, "CreateSourceConnection")).unwrap();
     assert_eq!(
-        provider_request(&mut mock, "CreateSourceConnection")["specJson"],
-        "eyJzZXF1ZW5jZSI6MTg0NDY3NDQwNzM3MDk1NTE2MTV9"
+        serde_json::from_slice::<Value>(&req.spec_json).unwrap(),
+        json!({"seed":42,"partitions":2,"rowsPerPartition":64})
     );
     let first = mock
         .client
@@ -205,11 +209,7 @@ async fn connection_pages_and_nested_browse_preserve_opaque_bytes() {
         provider_request(&mut mock, "ListSourceConnections")["continueToken"],
         "a/+="
     );
-    let parent = SourceSelector {
-        schema_version: "custom".into(),
-        config_json: r#"{"tenant": "金"}"#.as_bytes().to_vec(),
-        ..Default::default()
-    };
+    let parent = Selector::from(SyntheticSelector::new(SyntheticDataset::Events));
     let result = mock
         .client
         .browse_connector_sources(&kind, &connection, Some(&parent), 1000, &[0xff, 0, 255])
@@ -220,7 +220,7 @@ async fn connection_pages_and_nested_browse_preserve_opaque_bytes() {
     assert_eq!(request["pageToken"], "/wD/");
     assert_eq!(
         request["parent"],
-        json!({"schemaVersion":"custom","configJson":"eyJ0ZW5hbnQiOiAi6YeRIn0="})
+        json!({"schemaVersion":"v1","configJson":"eyJkYXRhc2V0IjoiZXZlbnRzIn0="})
     );
     assert_eq!(result.response_json, br#"{"rows":"18446744073709551615"}"#);
     assert!(matches!(
@@ -241,22 +241,23 @@ async fn invalid_authoring_requests_never_leave_client() {
     let c = &mock.client;
     let kind = connection_type();
     let connection = original();
-    for data in [b"[]".as_slice(), b"null", b"truncated{", &[0xff]] {
-        assert!(matches!(
-            c.create_source_connection(&kind, "fixture", data).await,
-            Err(Error::Invalid(_))
-        ));
-        let selector = SourceSelector {
-            schema_version: "v1".into(),
-            config_json: data.to_vec(),
-            ..Default::default()
-        };
-        assert!(matches!(
-            c.inspect_connector_source(&kind, &connection, &selector)
-                .await,
-            Err(Error::Invalid(_))
-        ));
-    }
+    let wrong = Selector::from(S3Selector::new(ObjectSelectorKind::Prefix, "prefix"));
+    assert!(matches!(
+        c.inspect_connector_source(&kind, &connection, &wrong).await,
+        Err(Error::Invalid(_))
+    ));
+    let invalid = SyntheticConnectionSpec::new(1, 0, 0);
+    assert!(matches!(
+        c.create_source_connection(&kind, "fixture", invalid).await,
+        Err(Error::Model { .. })
+    ));
+    let mut other = kind.clone();
+    other.api_version = "other.example/v1".into();
+    assert!(matches!(
+        c.create_source_connection(&other, "fixture", SyntheticConnectionSpec::new(1, 1, 1))
+            .await,
+        Err(Error::Invalid(_))
+    ));
     assert!(matches!(
         c.get_source_connection(&ConnectionType::default(), "fixture")
             .await,
@@ -272,13 +273,15 @@ async fn invalid_authoring_requests_never_leave_client() {
         Err(Error::Invalid(_))
     ));
     assert!(matches!(
-        c.browse_connector_sources(&kind, &connection, Some(&SourceSelector::default()), 1, &[])
+        c.browse_connector_sources(&kind, &connection, Some(&wrong), 1, &[])
             .await,
         Err(Error::Invalid(_))
     ));
+    let mut table: TableSpec = specimen("TableSpec");
+    table.source.connection_name.clear();
     assert!(matches!(
-        c.create_table("events", json!({"unsafe":u64::MAX})).await,
-        Err(Error::Invalid(_))
+        c.create_table("events", table).await,
+        Err(Error::Model { .. })
     ));
     for invalid in [
         prokrust::Resource {
@@ -323,11 +326,12 @@ async fn authoring_rejects_missing_and_replaced_identities_and_invalid_inputs() 
     let c = &mock.client;
     let input = original();
     assert!(matches!(
-        c.create_graph("run", json!({})).await,
+        c.create_graph("run", specimen("GraphSpec")).await,
         Err(Error::Identity)
     ));
     assert!(matches!(
-        c.preview_snapshot_preparation("run", json!({})).await,
+        c.preview_snapshot_preparation("run", specimen("SnapshotPreparationSpec"))
+            .await,
         Err(Error::Identity)
     ));
     assert!(matches!(
@@ -352,3 +356,5 @@ async fn authoring_rejects_missing_and_replaced_identities_and_invalid_inputs() 
         Err(Error::Identity)
     ));
 }
+
+mod models;

@@ -6,7 +6,8 @@ use prokrust::{
 };
 use serde_json::{Value, json};
 
-use super::{Mock, original, tokens};
+use super::{Mock, original, specimen, tokens, wire_spec};
+use prokrust::models::{RetryResources, TableSpec};
 
 const KSA: &str = "synthetic-ksa";
 
@@ -27,33 +28,36 @@ async fn full_replacements_and_cancellations_use_exact_observed_version() {
     ));
     let mut mock = Mock::new(tokens(), replies).await;
     let run = original();
-    let spec = json!({"preserved":{"nested":[false,null,{"newField":"value"}]}});
     macro_rules! update {
-        ($method:ident, $path:literal) => {{
-            let result = mock.client.$method(&run, spec.clone()).await.unwrap();
+        ($method:ident, $path:literal, $model:literal) => {{
+            let result = mock.client.$method(&run, specimen($model)).await.unwrap();
             assert_eq!(result.resource_version, "next");
             let mut expected = identity("007");
-            expected["spec"] = spec.clone();
+            expected["spec"] = wire_spec($model);
             assert_eq!(mock.request($path, KSA), expected);
         }};
     }
     update!(
         update_ballista_cluster,
-        "CatalogService/UpdateBallistaCluster"
+        "CatalogService/UpdateBallistaCluster",
+        "BallistaClusterSpec"
     );
-    update!(update_graph, "CatalogService/UpdateGraph");
+    update!(update_graph, "CatalogService/UpdateGraph", "GraphSpec");
     update!(
         update_prediction_query,
-        "CatalogService/UpdatePredictionQuery"
+        "CatalogService/UpdatePredictionQuery",
+        "PredictionQuerySpec"
     );
     update!(
         update_prokrust_policy,
-        "CatalogService/UpdateProkrustPolicy"
+        "CatalogService/UpdateProkrustPolicy",
+        "ProkrustPolicySpec"
     );
-    update!(update_table, "CatalogService/UpdateTable");
+    update!(update_table, "CatalogService/UpdateTable", "TableSpec");
     update!(
         update_inference_endpoint,
-        "PredictionService/UpdateInferenceEndpoint"
+        "PredictionService/UpdateInferenceEndpoint",
+        "InferenceEndpointSpec"
     );
     macro_rules! cancel {
         ($method:ident,$path:literal) => {{
@@ -109,7 +113,7 @@ async fn titles_are_explicit_and_conflicts_require_refresh() {
     assert_eq!(clear.get("title"), Some(&json!("")));
     assert_eq!(clear["resourceVersion"], "v/new+001");
     assert!(
-        matches!(mock.client.update_graph(&run,json!({})).await, Err(Error::Rpc(e)) if e.code == ErrorCode::Aborted)
+        matches!(mock.client.update_graph(&run,specimen("GraphSpec")).await, Err(Error::Rpc(e)) if e.code == ErrorCode::Aborted)
     );
     assert!(matches!(
         mock.client.cancel_prediction_run(&run).await,
@@ -346,7 +350,10 @@ async fn retry_returns_a_new_build_for_exactly_one_snapshot_and_request() {
             TableSnapshot,
             &source,
             "attempt-01",
-            Some(json!({"requests":{"cpu":"500m"}})),
+            Some(RetryResources {
+                requests: Some(BTreeMap::from([("cpu".into(), "500m".into())])),
+                ..Default::default()
+            }),
             Some("standard"),
         )
         .await
@@ -396,7 +403,13 @@ async fn preparation_retry_pins_sequence_builds_and_overrides_on_explicit_replay
             &preparation(),
             "command-01",
             &["events", "$graph"],
-            BTreeMap::from([("events".into(), json!({"limits":{"cpu":"2"}}))]),
+            BTreeMap::from([(
+                "events".into(),
+                RetryResources {
+                    limits: Some(BTreeMap::from([("cpu".into(), "2".into())])),
+                    ..Default::default()
+                },
+            )]),
         )
         .unwrap();
     assert_eq!(command.request().sequence, 5);
@@ -452,7 +465,7 @@ async fn invalid_mutations_and_unobserved_retries_are_local_failures() {
         assert!(client.delete_graph(&invalid).await.is_err());
         assert!(
             client
-                .update_prediction_query(&invalid, json!({}))
+                .update_prediction_query(&invalid, specimen("PredictionQuerySpec"))
                 .await
                 .is_err()
         );
@@ -466,9 +479,21 @@ async fn invalid_mutations_and_unobserved_retries_are_local_failures() {
             .await
             .is_err()
     );
-    for invalid in [json!(null), json!([]), json!({"unsafe":[u64::MAX]})] {
-        assert!(client.update_table(&run, invalid).await.is_err());
-    }
+    let mut invalid: TableSpec = specimen("TableSpec");
+    invalid.source.connection_name.clear();
+    assert!(client.update_table(&run, invalid).await.is_err());
+    assert!(
+        client
+            .retry_snapshot(
+                TableSnapshot,
+                &run,
+                "attempt-01",
+                Some(RetryResources::default()),
+                None
+            )
+            .await
+            .is_err()
+    );
     for invalid in ["short", "UPPERCASE", "invalid_id"] {
         assert!(
             client
@@ -501,7 +526,7 @@ async fn invalid_mutations_and_unobserved_retries_are_local_failures() {
                 &preparation(),
                 "command-01",
                 &["events"],
-                BTreeMap::from([("$graph".into(), json!({}))])
+                BTreeMap::from([("$graph".into(), RetryResources::default())])
             )
             .is_err()
     );

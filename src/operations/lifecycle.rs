@@ -1,6 +1,6 @@
 //! Mutations are submitted once with the identity supplied by the caller.
 
-use serde_json::Value;
+use crate::models;
 
 use super::json_struct;
 use crate::{Client, Error, Result, v1alpha1::rpc::*, v1alpha1::*};
@@ -44,10 +44,10 @@ kinds!(
 );
 
 macro_rules! update {
-    ($service:ident, $method:ident) => {
+    ($service:ident, $method:ident, $spec:ident) => {
         /// Replace the entire spec using the current UID and opaque resource version.
         /// On conflict, refresh the resource and reconsider the change.
-        pub async fn $method(&self, resource: &Resource, spec: Value) -> Result<Resource> {
+        pub async fn $method(&self, resource: &Resource, spec: models::$spec) -> Result<Resource> {
             self.check_write(resource)?;
             let updated = unary!(
                 self,
@@ -126,12 +126,28 @@ impl Client {
         Ok(reply)
     }
 
-    update!(CatalogServiceClient, update_ballista_cluster);
-    update!(CatalogServiceClient, update_graph);
-    update!(CatalogServiceClient, update_prediction_query);
-    update!(CatalogServiceClient, update_prokrust_policy);
-    update!(CatalogServiceClient, update_table);
-    update!(PredictionServiceClient, update_inference_endpoint);
+    update!(
+        CatalogServiceClient,
+        update_ballista_cluster,
+        BallistaClusterSpec
+    );
+    update!(CatalogServiceClient, update_graph, GraphSpec);
+    update!(
+        CatalogServiceClient,
+        update_prediction_query,
+        PredictionQuerySpec
+    );
+    update!(
+        CatalogServiceClient,
+        update_prokrust_policy,
+        ProkrustPolicySpec
+    );
+    update!(CatalogServiceClient, update_table, TableSpec);
+    update!(
+        PredictionServiceClient,
+        update_inference_endpoint,
+        InferenceEndpointSpec
+    );
 
     /// Set a single-line title or pass an explicit empty string to remove it.
     /// The required argument preserves the distinction between clearing and omitting a title.

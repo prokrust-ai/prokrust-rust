@@ -22,7 +22,10 @@ macro_rules! unary {
 }
 
 mod inputs;
+mod lifecycle;
 mod streams;
+
+pub use lifecycle::{CascadeDeletion, DeletionReview, PreparationRetry, ResourceKind};
 
 pub use streams::{ResponseStream, WatchTarget};
 
@@ -35,6 +38,14 @@ fn validate_numbers(value: &Value) -> Result<()> {
         ),
         _ => Ok(()),
     }
+}
+
+fn json_struct(spec: Value) -> Result<buffa_types::Struct> {
+    if !spec.is_object() {
+        return Err(Error::Invalid("spec must be a JSON object"));
+    }
+    validate_numbers(&spec)?;
+    serde_json::from_value(spec).map_err(|_| Error::Invalid("invalid protobuf Struct"))
 }
 
 enum WaitFor {
@@ -121,12 +132,7 @@ impl Client {
 
     fn create_request(&self, name: &str, spec: Value) -> Result<CreateResourceRequest> {
         let identity = self.get_request(name)?;
-        if !spec.is_object() {
-            return Err(Error::Invalid("spec must be a JSON object"));
-        }
-        validate_numbers(&spec)?;
-        let spec: buffa_types::Struct =
-            serde_json::from_value(spec).map_err(|_| Error::Invalid("invalid protobuf Struct"))?;
+        let spec = json_struct(spec)?;
         Ok(CreateResourceRequest {
             namespace: identity.namespace,
             name: identity.name,

@@ -484,3 +484,5 @@ async fn invalid_input_is_rejected_locally() {
 mod inputs;
 
 mod streams;
+
+mod lifecycle;

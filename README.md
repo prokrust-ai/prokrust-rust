@@ -201,13 +201,98 @@ after a clean stream end and a successful length and SHA-256 check. The
 server allows five minutes for sending a file. Dropping the future discards
 the partial download.
 
+## Change or retire a resource
+
+Lifecycle helpers are available from this checkout. Use the resource from
+a current read or watch. Most writes require its namespace, name, UID and
+opaque `resource_version`. Keep all four from the same read. For kinds without
+a Get helper, construct a `prokrust::Resource` from Kubernetes metadata.
+
+```rust
+let current = prokrust::Resource {
+    namespace, name, uid, resource_version, ..Default::default()
+};
+let updated = client.update_table(&current, complete_table_spec).await?;
+let titled = client.set_resource_title(prokrust::ResourceKind::Table, &updated, "Events").await?;
+```
+
+Supply the full replacement spec, including fields you intend to preserve.
+`set_resource_title` takes a required string. The server trims it and an
+explicit `""` clears the title. Refresh after any version conflict and
+reconsider the operation. The client never retries a write automatically.
+
+| Action | Methods |
+| --- | --- |
+| Replace a spec | `update_table`, `update_graph`, `update_prediction_query`, `update_prokrust_policy`, `update_ballista_cluster`, `update_inference_endpoint` |
+| Request cancellation | `cancel_training_run`, `cancel_training_study`, `cancel_prediction_run`, `cancel_snapshot_build`, `cancel_snapshot_preparation`, `cancel_table_snapshot`, `cancel_graph_snapshot` |
+| Delete a definition or snapshot | `delete_table`, `delete_graph`, `delete_prediction_query`, `delete_table_snapshot`, `delete_graph_snapshot`, `delete_snapshot_build`, `delete_snapshot_preparation` |
+| Delete a run, study or model | `delete_training_run`, `delete_training_study`, `delete_prediction_run`, `delete_model` |
+| Delete a connection or workspace resource | `delete_source_connection`, `delete_artifact_store`, `delete_prokrust_policy`, `delete_ballista_cluster`, `delete_inference_endpoint` |
+
+Cancellation can race with completion. Inspect `cancel_snapshot_build`'s
+`disposition` for a request that arrived too late. Web API v0.41.0 blocks
+BallistaCluster and InferenceEndpoint deletion pending drain support.
+Setup resources use the name `default`. For a provider connection, pass the
+registered `ConnectionType` and current resource to `delete_source_connection`.
+
+### Retry a failed build
+
+For a TableSnapshot or GraphSnapshot, call `retry_snapshot` with its kind,
+resource, request ID, optional resources and optional placement template
+name. This RPC uses the snapshot UID and returns a separate SnapshotBuild.
+The client verifies the build's request ID and snapshot reference. Use 8–64
+lowercase ASCII letters, digits or hyphens for a new request ID. Reuse it
+only for the same snapshot and settings after an uncertain outcome.
+
+For a SnapshotPreparation, choose failed table aliases or `"$graph"`.
+`preparation_retry` freezes their observed build names, UIDs and ordinals,
+the next command sequence and any selected-step resource overrides.
+
+```rust
+let preparation = client.get_snapshot_preparation("event-data").await?;
+let command = client.preparation_retry(
+    &preparation, &command_id, &["events"], Default::default(),
+)?;
+let updated = client.retry_snapshot_preparation(&command).await?;
+```
+
+Use a unique 8–64 byte command ID. Keep the same `command` for an explicit
+replay. The service verifies failed build cleanup and rejects stale commands.
+
+### Review deletion and opt into a cascade
+
+The [read-only example](examples/review_deletion.rs) takes the name and UID
+recorded for a query or study. It prints permissions, blockers, reviewed
+children and retention information. It never submits a delete.
+
+```sh
+cargo run --locked --example review_deletion -- query predict-reading "$QUERY_UID"
+cargo run --locked --example review_deletion -- study "$STUDY_NAME" "$STUDY_UID"
+```
+
+`review_deletion` requires the parent's UID and returns its current version.
+Inspect `review.details()`. Ordinary `delete_*` calls never request a cascade.
+To delete a study while retaining child runs, check the ordinary decision
+and pass `review.resource()` to `delete_training_study`. A successful response
+means deletion was requested. Finalizers can delay removal.
+
+For child removal, inspect the complete nested decision. A query with
+dependants can have `allowed == false` and an authorized `query_cascade`.
+A study requires both ordinary and child deletion permission. An authorized
+cascade can cancel active runs. After explicit approval of every child,
+call `review.into_cascade(&request_id)?` with a unique 8–64 character ID.
+This local step freezes the reviewed parent version, all child identities
+and that ID. Inspect `intent.request()` and call `intent.submit().await?`
+only when ready to delete. Reuse the same intent on an uncertain outcome.
+A changed inventory requires a new review and decision.
+
 ## Schema and development
 
 [control-proto v0.6.0](https://github.com/prokrust-ai/control-proto/tree/v0.6.0)
 defines 139 signatures in five services. `v1alpha1` contains generated
 messages and `v1alpha1::rpc` exposes the low-level clients. Raw clients
 require their own KSA and HTTPS configuration. The supported helpers above
-cover 33 unary and 14 server-streaming RPCs. Seven waits use existing reads.
+cover 66 unary and 14 server-streaming RPCs. Seven waits use existing reads.
 The schema's 16 legacy connection operations, `InspectSource` and
 `PreviewTable` are unimplemented. Use provider discovery for registered connections.
 
@@ -245,7 +330,7 @@ for `prokrust-ai/prokrust-rust` and `publish.yml`. The publisher reproduces
 the tested archive from the same tag and compares its SHA-256 before the
 [official action](https://github.com/rust-lang/crates-io-auth-action)
 exchanges GitHub OIDC for a short-lived publishing token. A separate job
-checks the registry checksum and compiles all three examples against
+checks the registry checksum and compiles all four examples against
 the exact published version.
 
 If publication is interrupted, rerun **all jobs** for the original tag.

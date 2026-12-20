@@ -36,6 +36,8 @@ pub enum Error {
     Terminal(&'static str),
     #[error("the server returned a nonadvancing page cursor")]
     StalledCursor,
+    #[error("invalid server response: {0}")]
+    InvalidResponse(&'static str),
     #[error("invalid stream: {0}")]
     InvalidStream(&'static str),
     #[error("artifact identity, length, offset or checksum mismatch")]

@@ -22,6 +22,9 @@ macro_rules! unary {
 }
 
 mod inputs;
+mod streams;
+
+pub use streams::{ResponseStream, WatchTarget};
 
 fn validate_numbers(value: &Value) -> Result<()> {
     match value {
@@ -364,39 +367,6 @@ impl Client {
             return Err(Error::ArtifactMismatch);
         }
         Ok(report)
-    }
-
-    /// List a page of prediction files. Use next_offset while has_more is true.
-    pub async fn list_prediction_run_files(
-        &self,
-        run: &Resource,
-        offset: u32,
-        size: u32,
-    ) -> Result<ListArtifactFilesResponse> {
-        self.check_active(run, &run.name)?;
-        if size > 100 {
-            return Err(Error::Invalid("file page size exceeds 100"));
-        }
-        let files = unary!(
-            self,
-            PredictionServiceClient,
-            list_prediction_run_files,
-            ListArtifactFilesRequest {
-                namespace: run.namespace.clone(),
-                name: run.name.clone(),
-                uid: run.uid.clone(),
-                offset,
-                page_size: size,
-                ..Default::default()
-            }
-        )?;
-        if files.manifest_digest.is_empty() {
-            return Err(Error::ArtifactMismatch);
-        }
-        if files.has_more && files.next_offset <= offset {
-            return Err(Error::StalledCursor);
-        }
-        Ok(files)
     }
 
     /// Preview up to 100 rows using the exact manifest digest and file index from a listing.

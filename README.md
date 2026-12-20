@@ -124,9 +124,10 @@ inspection. Clean up only the resources created by your test.
   for string fields such as training seeds. Protobuf Struct integers must
   be within ±9,007,199,254,740,991. Reports retain their exact
   `report_json` text and support opt-in `parse_report()`.
-- A call times out after 30 seconds by default. Set `with_timeout` to change
-  it. Creates are never automatically resubmitted. On an uncertain result,
-  read the original name and verify the identity and spec before proceeding.
+- Unary calls and stream setup time out after 30 seconds by default.
+  Use `with_timeout` to change this limit. Creates are never automatically
+  resubmitted. On an uncertain result, read the original name and verify
+  the identity and spec before proceeding.
 - Waits take a `std::time::Instant` deadline. They poll every two seconds
   by default, check the resource UID and require current-generation success.
   Dropping the wait future or reaching the deadline stops local polling only.
@@ -137,15 +138,78 @@ inspection. Clean up only the resources created by your test.
 - Match `Error::Rpc(error)` to inspect the Connect code, message and
   details. Authentication failures and RBAC denials have distinct codes.
 
+## Watch resources, read logs and verify downloads
+
+These methods are available from this checkout. The
+[streaming example](examples/streams.rs) uses the PredictionRun name and
+UID recorded at creation. Set `RUN_UID` to that UID and run each command
+independently. The logs command prints up to 20 lines from the first
+available target. Use it where that output is safe to display.
+
+```sh
+cargo run --locked --example streams -- watch event-scores "$RUN_UID"
+cargo run --locked --example streams -- logs event-scores "$RUN_UID"
+cargo run --locked --example streams -- download event-scores "$RUN_UID"
+```
+
+Pass a `Resource` with the original namespace, name and UID, plus an absolute
+`std::time::Instant` deadline. Watches and logs return a lazy `ResponseStream`.
+Add `futures-util = "0.3"` and import `futures_util::TryStreamExt` to consume it.
+
+```rust
+let mut events = client.watch_training_run(&run, deadline);
+while let Some(event) = events.try_next().await? {
+    println!("{:?} {}", event.r#type, event.resource.resource_version);
+}
+```
+
+The first poll reads the current KSA token and opens the request. Each poll
+for another item can return an error, including after the final data message.
+Read through `None` to confirm a clean end. Drop the stream to cancel locally.
+The service limits watches and logs to about 15 minutes per request.
+
+| Resource | Watch | Logs |
+| --- | --- | --- |
+| Graph snapshot | `watch_graph_snapshot` | `list_graph_snapshot_log_targets`, `stream_graph_snapshot_logs` |
+| Snapshot build | `watch_snapshot_build` | `list_snapshot_build_log_targets`, `stream_snapshot_build_logs` |
+| Table snapshot | `watch_table_snapshot` | `list_table_snapshot_log_targets`, `stream_table_snapshot_logs` |
+| Training run | `watch_training_run` | `list_training_run_log_targets`, `stream_training_run_logs` |
+| Prediction run | `watch_prediction_run` | `list_prediction_run_log_targets`, `stream_prediction_run_logs` |
+| Training study | `watch_training_study` | — |
+| Inference endpoint | `watch_inference_endpoint` | — |
+
+Each watch starts with a snapshot, followed by modifications and possibly a
+deletion. If you only know a resource name, use a call such as
+`client.watch_table_snapshot("my-snapshot", deadline)`. The first snapshot
+must supply a UID. The client pins it for all following events. Save the
+snapshot resource for reconnects. To continue after a server timeout, pass
+that resource within your original deadline to require the same UID.
+A new snapshot can repeat the last observation. Stop after deletion or a
+change of identity.
+
+For logs, pass a listed `LogTarget`, a tail length from 0 through 10,000
+and a follow flag. Zero reads from the beginning. Reopening may repeat or
+skip lines, so the client never resumes logs automatically.
+
+Use `list_table_snapshot_files` or `list_prediction_run_files` to select a
+file. Keep the resource, manifest digest and `ArtifactFile` from that listing
+together. Pass them to `download_table_snapshot_file` or
+`download_prediction_run_file`. Each call buffers up to 16 MiB and checks
+each chunk against the manifest, file index, filename, media type, size,
+digest, byte offset and 64 KiB chunk limit. The result is a `Vec<u8>` only
+after a clean stream end and a successful length and SHA-256 check. The
+server allows five minutes for sending a file. Dropping the future discards
+the partial download.
+
 ## Schema and development
 
 [control-proto v0.6.0](https://github.com/prokrust-ai/control-proto/tree/v0.6.0)
 defines 139 signatures in five services. `v1alpha1` contains generated
 messages and `v1alpha1::rpc` exposes the low-level clients. Raw clients
 require their own KSA and HTTPS configuration. The supported helpers above
-cover 27 unary RPCs. The wait methods use existing reads. The schema's
-16 legacy connection operations, `InspectSource` and `PreviewTable` are
-unimplemented. Use provider discovery for registered connections.
+cover 33 unary and 14 server-streaming RPCs. Seven waits use existing reads.
+The schema's 16 legacy connection operations, `InspectSource` and
+`PreviewTable` are unimplemented. Use provider discovery for registered connections.
 
 Consumers build from ordinary crates.io dependencies without Buf or protoc.
 Maintainers use Rust 1.97.1 with rustfmt and Clippy, a native C toolchain,
@@ -181,7 +245,7 @@ for `prokrust-ai/prokrust-rust` and `publish.yml`. The publisher reproduces
 the tested archive from the same tag and compares its SHA-256 before the
 [official action](https://github.com/rust-lang/crates-io-auth-action)
 exchanges GitHub OIDC for a short-lived publishing token. A separate job
-checks the registry checksum and compiles the Synthetic example against
+checks the registry checksum and compiles all three examples against
 the exact published version.
 
 If publication is interrupted, rerun **all jobs** for the original tag.

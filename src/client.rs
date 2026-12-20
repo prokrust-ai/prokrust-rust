@@ -1,6 +1,12 @@
 //! Transport, credential rotation and client-visible errors.
 
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use connectrpc::client::{ClientConfig, HttpClient};
 use http::{HeaderValue, Uri, header::AUTHORIZATION};
@@ -30,7 +36,9 @@ pub enum Error {
     Terminal(&'static str),
     #[error("the server returned a nonadvancing page cursor")]
     StalledCursor,
-    #[error("artifact identity differs from the requested run, manifest or file")]
+    #[error("invalid stream: {0}")]
+    InvalidStream(&'static str),
+    #[error("artifact identity, length, offset or checksum mismatch")]
     ArtifactMismatch,
 }
 
@@ -117,7 +125,8 @@ impl Client {
         })
     }
 
-    /// Bound each RPC, including token retrieval. Default is 30 seconds.
+    /// Bound unary calls and stream setup, including token retrieval. Default is 30 seconds.
+    /// Stream reads use the caller’s absolute deadline.
     pub fn with_timeout(mut self, duration: Duration) -> Result<Self> {
         if duration.is_zero() {
             return Err(Error::Invalid("timeout must be positive"));
@@ -142,7 +151,26 @@ impl Client {
     where
         Fut: Future<Output = std::result::Result<T, ConnectError>>,
     {
-        timeout(self.rpc_timeout, async {
+        self.start(None, send).await.map(|(value, _)| value)
+    }
+
+    // Unary calls and streaming calls share credential rotation and redaction.
+    // For a stream, the initial RPC timeout still bounds the wait for headers.
+    pub(crate) async fn start<T, Fut>(
+        &self,
+        deadline: Option<Instant>,
+        send: impl FnOnce(HttpClient, ClientConfig) -> Fut,
+    ) -> Result<(T, Redactor)>
+    where
+        Fut: Future<Output = std::result::Result<T, ConnectError>>,
+    {
+        let remaining = deadline.map_or(self.rpc_timeout, |end| {
+            end.saturating_duration_since(Instant::now())
+        });
+        if remaining.is_zero() {
+            return Err(Error::Deadline);
+        }
+        timeout(self.rpc_timeout.min(remaining), async {
             let raw = (self.tokens.0)().await.ok_or(Error::TokenUnavailable)?;
             let token = raw.trim();
             if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
@@ -154,27 +182,37 @@ impl Client {
             let config = self
                 .config
                 .clone()
-                .with_default_timeout(self.rpc_timeout)
+                .with_default_timeout(remaining)
                 .with_default_header(AUTHORIZATION, header);
-            send(self.http.clone(), config).await.map_err(|error| {
-                // Keep structured Connect data, discarding response cookies and headers.
-                let message = error
-                    .message
-                    .as_deref()
-                    .unwrap_or_default()
-                    .replace(token, "[redacted]");
-                let mut safe = ConnectError::new(error.code, message);
-                safe.details = error
-                    .details
-                    .into_iter()
-                    .filter(|detail| {
-                        serde_json::to_string(detail).is_ok_and(|json| !json.contains(token))
-                    })
-                    .collect();
-                Error::Rpc(Box::new(safe))
-            })
+            let redactor = Redactor(raw);
+            let response = send(self.http.clone(), config)
+                .await
+                .map_err(|e| redactor.error(e))?;
+            Ok((response, redactor))
         })
         .await
         .map_err(|_| Error::Deadline)?
+    }
+}
+
+// Retained only for the active call so that late Connect errors receive
+// exactly the same treatment as errors returned with response headers.
+pub(crate) struct Redactor(String);
+
+impl Redactor {
+    pub(crate) fn error(&self, error: ConnectError) -> Error {
+        let token = self.0.trim();
+        let message = error
+            .message
+            .as_deref()
+            .unwrap_or_default()
+            .replace(token, "[redacted]");
+        let mut safe = ConnectError::new(error.code, message);
+        safe.details = error
+            .details
+            .into_iter()
+            .filter(|detail| serde_json::to_string(detail).is_ok_and(|json| !json.contains(token)))
+            .collect();
+        Error::Rpc(Box::new(safe))
     }
 }

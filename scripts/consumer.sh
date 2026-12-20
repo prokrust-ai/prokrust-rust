@@ -14,11 +14,12 @@ version = "0.0.0"
 edition = "2024"
 [dependencies]
 prokrust = $dependency
+futures-util = "0.3"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }
 EOF
 mkdir "$dir/src"
 cp examples/synthetic.rs "$dir/src/main.rs"
 mkdir "$dir/examples"
-cp examples/prepare_synthetic.rs examples/synthetic.json "$dir/examples/"
+cp examples/prepare_synthetic.rs examples/synthetic.json examples/streams.rs "$dir/examples/"
 cargo check --bins --examples --manifest-path "$dir/Cargo.toml" --target-dir target

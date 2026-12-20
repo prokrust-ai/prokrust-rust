@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
     Request, Response,
     body::{Bytes, Incoming},
@@ -27,18 +27,49 @@ struct Call {
     body: Value,
 }
 
+struct Reply {
+    streaming: bool,
+    status: u16,
+    body: UnsyncBoxBody<Bytes, Infallible>,
+}
+
+impl Reply {
+    fn unary(status: u16, body: Value) -> Self {
+        Self {
+            streaming: false,
+            status,
+            body: Full::new(Bytes::from(body.to_string())).boxed_unsync(),
+        }
+    }
+}
+
 async fn receive(
     request: Request<Incoming>,
     calls: mpsc::UnboundedSender<Call>,
-    status: u16,
-    body: Value,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+    reply: Reply,
+) -> Result<Response<UnsyncBoxBody<Bytes, Infallible>>, Infallible> {
     let (parts, data) = request.into_parts();
+    let content_type = if reply.streaming {
+        "application/connect+json"
+    } else {
+        "application/json"
+    };
     assert_eq!(parts.method, "POST");
-    assert_eq!(parts.headers["content-type"], "application/json");
+    assert_eq!(parts.headers["content-type"], content_type);
     assert_eq!(parts.headers["connect-protocol-version"], "1");
     assert!(!parts.headers.contains_key("cookie"));
-    let input: Value = serde_json::from_slice(&data.collect().await.unwrap().to_bytes()).unwrap();
+    let data = data.collect().await.unwrap().to_bytes();
+    let json = if reply.streaming {
+        assert_eq!(data[0], 0);
+        assert_eq!(
+            u32::from_be_bytes(data[1..5].try_into().unwrap()) as usize,
+            data.len() - 5
+        );
+        &data[5..]
+    } else {
+        &data[..]
+    };
+    let input: Value = serde_json::from_slice(json).unwrap();
     assert_eq!(input["namespace"], "lab");
     calls
         .send(Call {
@@ -47,15 +78,15 @@ async fn receive(
             body: input,
         })
         .unwrap();
-    if status == 0 {
+    if reply.status == 0 {
         return std::future::pending().await;
     }
     Ok(Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
+        .status(reply.status)
+        .header("content-type", content_type)
         .header("set-cookie", "session=unused")
         .header("location", "/auth/login")
-        .body(Full::new(Bytes::from(body.to_string())))
+        .body(reply.body)
         .unwrap())
 }
 
@@ -73,6 +104,17 @@ impl Drop for Mock {
 
 impl Mock {
     async fn new(tokens: TokenSource, replies: Vec<(u16, Value)>) -> Self {
+        Self::script(
+            tokens,
+            replies
+                .into_iter()
+                .map(|(status, body)| Reply::unary(status, body))
+                .collect(),
+        )
+        .await
+    }
+
+    async fn script(tokens: TokenSource, replies: Vec<Reply>) -> Self {
         let identity = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
         let cert = identity.cert.der().clone();
         let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
@@ -103,9 +145,8 @@ impl Mock {
                 let send = send.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |request| {
-                        let (code, body) =
-                            script.lock().unwrap().next().unwrap_or((500, json!({})));
-                        receive(request, send.clone(), code, body)
+                        let reply = script.lock().unwrap().next().expect("unexpected request");
+                        receive(request, send.clone(), reply)
                     });
                     // A caller may cancel a stalled request before a response.
                     let _ = hyper::server::conn::http1::Builder::new()
@@ -441,3 +482,5 @@ async fn invalid_input_is_rejected_locally() {
 }
 
 mod inputs;
+
+mod streams;

@@ -6,11 +6,12 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 
 ## Read a workspace
 
-With Rust 1.97 or later, add the SDK from GitHub and enable the Tokio runtime.
+With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
+and enable the Tokio runtime. The exact version pins this release candidate.
 
 ```toml
 [dependencies]
-prokrust = { git = "https://github.com/prokrust-ai/prokrust-rust.git", branch = "main" }
+prokrust = "=0.1.0-rc.2"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -122,8 +123,7 @@ the generated API diff before committing. Both modules ship in one crate.
 Open a pull request from this repository’s `main` to `pre-release` for a
 candidate or to `release` for a stable version. Choose **Create a merge commit**.
 The shared workflow checks the merge and tags its second parent, the reviewed
-main commit. The first version is `v0.1.0-rc.1` or `v0.1.0`. Subsequent
-promotions follow the [shared version rules](https://github.com/prokrust-ai/github-workflows).
+main commit. Promotions follow the [shared version rules](https://github.com/prokrust-ai/github-workflows).
 
 [Shared workflows v1.2.0](https://github.com/prokrust-ai/github-workflows/tree/v1.2.0)
 verify the protected App tag and create the GitHub Release. The local
@@ -131,39 +131,17 @@ verify the protected App tag and create the GitHub Release. The local
 channel and prepares the package from that exact commit. Its read-only
 build and consumer jobs have no registry credentials.
 
-### First crates.io publication
+### crates.io publication
 
-An owner must create the `prokrust` crate before configuring
-[Trusted Publishing](https://crates.io/docs/trusted-publishing). The first
-run stops at the registry lookup after validating the package. Confirm name
-availability and ownership. In a clean, disposable checkout of the verified
-release tag, run the following with Rust 1.97.1. Replace the example tag
-with the GitHub Release tag.
+The `crates-io` environment uses [Trusted Publishing](https://crates.io/docs/trusted-publishing)
+for `prokrust-ai/prokrust-rust` and `publish.yml`. The publisher reproduces
+the tested archive from the same tag and compares its SHA-256 before the
+[official action](https://github.com/rust-lang/crates-io-auth-action)
+exchanges GitHub OIDC for a short-lived publishing token. A separate job
+checks the registry checksum and compiles the Synthetic example against
+the exact published version.
 
-```sh
-tag=v0.1.0-rc.1
-version=$(python3 scripts/release.py prepare "$tag")
-cargo package --locked --allow-dirty
-python3 scripts/release.py inspect "$tag"
-bash scripts/consumer.sh "$version" local
-cargo publish --dry-run --registry crates-io --locked --allow-dirty
-```
-
-Compare the printed SHA-256 with the workflow. The only expected checkout
-changes are the version in Cargo.toml and the local crate entry in
-Cargo.lock. For the authorized first upload, use the owner's local Cargo
-credentials and repeat the last command without `--dry-run`. Never store
-an owner token in GitHub Actions.
-
-Register GitHub owner `prokrust-ai`, repository `prokrust-rust`, workflow
-`publish.yml` and protected environment `crates-io` on the crate. Subsequent
-runs repackage without executing a build in the publisher, require the
-same SHA-256, then obtain a temporary token with the
-[official action](https://github.com/rust-lang/crates-io-auth-action).
-A separate job checks the index and compiles the example against the exact
-registry version. Release candidates retain the full `-rc.N` suffix.
-
-After a manual upload or uncertain result, rerun **all jobs** for the
-original tag. A matching unyanked version skips upload. Stop on a checksum
-mismatch or a yanked release. Review the discrepancy and promote a new
-version if a correction is needed. Never move a tag.
+If publication is interrupted, rerun **all jobs** for the original tag.
+A matching unyanked version skips upload. Stop on a checksum mismatch or
+a yanked release. Review the discrepancy and promote a new version if a
+correction is needed. Never move a tag.

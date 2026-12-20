@@ -7,12 +7,12 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 ## Read a workspace
 
 With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
-and enable the Tokio runtime. Version `0.1.0` includes all 121 supported
+and enable the Tokio runtime. Version `0.2.0` includes all 121 supported
 control operations.
 
 ```toml
 [dependencies]
-prokrust = "=0.1.0"
+prokrust = "=0.2.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -56,7 +56,7 @@ stores cookies, reads kubeconfig or opens a login flow. Use
 ## Prepare training inputs
 
 Run the `cargo run --example` commands below from a checkout of
-[the v0.1.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.1.0).
+[the v0.2.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.2.0).
 For the [Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
 disposable workspace with Synthetic enabled, compute, artifact storage and
 KSA permission to discover providers, create inputs and read their status.

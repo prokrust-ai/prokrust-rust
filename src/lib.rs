@@ -14,4 +14,4 @@ mod client;
 mod operations;
 
 pub use client::{Client, ConnectError, Error, ErrorCode, Result, TokenSource};
-pub use v1alpha1::Resource;
+pub use v1alpha1::{ConnectionType, Resource, SourceSelector};

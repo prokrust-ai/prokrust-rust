@@ -1,7 +1,7 @@
 # Prokrust for Rust
 
-Use this asynchronous client to inspect a Prokrust workspace, submit training
-and prediction runs, wait for results and preview predictions. The SDK uses
+Use this asynchronous client to prepare training inputs in a Prokrust workspace,
+submit training and prediction runs, wait for results and preview predictions. The SDK uses
 Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 
 ## Read a workspace
@@ -52,6 +52,44 @@ Missing or invalid input fails locally. The client never follows redirects,
 stores cookies, reads kubeconfig or opens a login flow. Use
 `Client::with_roots` and a `rustls::RootCertStore` for a private root CA.
 
+## Prepare training inputs
+
+Input authoring is available from this checkout. The published `0.1.0-rc.2`
+supports the workspace and run operations below. For the full
+[Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
+disposable workspace with Synthetic enabled, compute, artifact storage and
+KSA permission to discover providers, create inputs and read their status.
+The connector runtime also needs access to the workspace artifact store.
+Use fresh names and set the three environment variables above.
+
+```sh
+cargo run --locked --example prepare_synthetic
+```
+
+The example discovers the registered connection type and default selector,
+creates `fixture`, waits for runtime and artifact access, then calls the
+advertised probe, browse and inspect operations. It uses the Synthetic
+`events` dataset for both tables in [synthetic.json](examples/synthetic.json).
+It waits for `events`, `reference`, `event-graph` and `predict-reading`, then
+previews and submits `event-data`. Preview is advisory and returns no UID.
+Only the submitted preparation can become Ready. The example shares a
+30-minute deadline across its waits and prints each created UID for recovery.
+If interrupted, check those names and UIDs before resuming. Resources remain
+in the workspace.
+
+For other providers, choose an enabled descriptor from
+`list_connector_providers`. Use the exact `ConnectionType` from a connection
+form and a supported selector schema version. Follow each form's
+`schema_json` when constructing the provider-specific JSON object.
+Pass UTF-8 bytes for the connection spec and `SourceSelector::config_json`.
+The client validates object shape and size, then sends the original bytes.
+The service validates the provider schema. Probe, browse and inspect require
+a connection resource from this namespace and send its name and UID.
+Parse `response_json` as connector ProtoJSON. The generated client handles
+the outer base64 encoding. Use an empty byte slice for the first browse
+page, then decode the connector's `nextPageToken` to bytes for subsequent
+requests. Connection lists use a separate string `continue_token`.
+
 ## Train and preview predictions
 
 [The Synthetic example](examples/synthetic.rs) creates two resources in a
@@ -73,11 +111,16 @@ inspection. Clean up only the resources created by your test.
 | Operation | Client methods |
 | --- | --- |
 | Check workspace access and providers | `get_namespace_setup`, `list_connector_providers` |
-| Inspect inputs | `list_tables`, `get_table`, `get_prediction_query`, `get_snapshot_preparation` |
+| Manage source connections | `create_source_connection`, `get_source_connection`, `list_source_connections`, `wait_source_connection` |
+| Discover sources | `probe_source_connection`, `browse_connector_sources`, `inspect_connector_source` |
+| Define tables and graph | `create_table`, `get_table`, `list_tables`, `wait_table`, `create_graph`, `get_graph`, `wait_graph` |
+| Define a query | `create_prediction_query`, `get_prediction_query`, `wait_prediction_query` |
+| Prepare a snapshot | `preview_snapshot_preparation`, `create_snapshot_preparation`, `get_snapshot_preparation`, `wait_snapshot_preparation` |
 | Train | `create_training_run`, `get_training_run`, `list_training_runs`, `wait_training_run`, `get_training_run_report` |
 | Score | `create_prediction_run`, `get_prediction_run`, `list_prediction_runs`, `wait_prediction_run`, `list_prediction_run_files`, `preview_prediction_run` |
 
-- Pass the complete CRD spec as a `serde_json::Value` object. Use strings
+- For table, graph, query, preparation and run creates, pass the complete
+  CRD spec as a `serde_json::Value` object. Use strings
   for string fields such as training seeds. Protobuf Struct integers must
   be within ±9,007,199,254,740,991. Reports retain their exact
   `report_json` text and support opt-in `parse_report()`.
@@ -85,7 +128,7 @@ inspection. Clean up only the resources created by your test.
   it. Creates are never automatically resubmitted. On an uncertain result,
   read the original name and verify the identity and spec before proceeding.
 - Waits take a `std::time::Instant` deadline. They poll every two seconds
-  by default, check the run UID and require current-generation success.
+  by default, check the resource UID and require current-generation success.
   Dropping the wait future or reaching the deadline stops local polling only.
 - Pass opaque page tokens unchanged. On `Error::RestartListing`, discard
   the partial listing and start again. For files and preview rows, continue
@@ -96,11 +139,11 @@ inspection. Clean up only the resources created by your test.
 
 ## Schema and development
 
-[control-proto v0.6.0-rc.5](https://github.com/prokrust-ai/control-proto/tree/v0.6.0-rc.5)
+[control-proto v0.6.0](https://github.com/prokrust-ai/control-proto/tree/v0.6.0)
 defines 139 signatures in five services. `v1alpha1` contains generated
 messages and `v1alpha1::rpc` exposes the low-level clients. Raw clients
 require their own KSA and HTTPS configuration. The supported helpers above
-cover 15 unary RPCs. The two wait methods use existing reads. The schema's
+cover 27 unary RPCs. The wait methods use existing reads. The schema's
 16 legacy connection operations, `InspectSource` and `PreviewTable` are
 unimplemented. Use provider discovery for registered connections.
 

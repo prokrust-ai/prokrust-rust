@@ -21,6 +21,8 @@ macro_rules! unary {
     }};
 }
 
+mod inputs;
+
 fn validate_numbers(value: &Value) -> Result<()> {
     match value {
         Value::Array(items) => items.iter().try_for_each(validate_numbers),
@@ -29,6 +31,56 @@ fn validate_numbers(value: &Value) -> Result<()> {
             Error::Invalid("spec number outside the exact Struct integer range"),
         ),
         _ => Ok(()),
+    }
+}
+
+enum WaitFor {
+    Succeeded,
+    Ready,
+    Connection,
+}
+
+impl WaitFor {
+    fn reached(&self, resource: &Resource) -> Result<bool> {
+        if !(1..=9_007_199_254_740_991).contains(&resource.generation) {
+            return Ok(false);
+        }
+        let current = |object: &buffa_types::Struct| {
+            object.get("observedGeneration").and_then(|v| v.as_number())
+                == Some(resource.generation as f64)
+        };
+        if matches!(self, Self::Connection) {
+            let Some(conditions) = resource.status.get("conditions").and_then(|v| v.as_list())
+            else {
+                return Ok(false);
+            };
+            return Ok(["RuntimeReady", "ArtifactAccessReady", "AcceptingNewScans"]
+                .iter()
+                .all(|key| {
+                    conditions
+                        .values
+                        .iter()
+                        .filter_map(|v| v.as_struct())
+                        .any(|condition| {
+                            condition.get("type").and_then(|v| v.as_str()) == Some(*key)
+                                && condition.get("status").and_then(|v| v.as_str()) == Some("True")
+                                && current(condition)
+                        })
+                }));
+        }
+        if !current(&resource.status) {
+            return Ok(false);
+        }
+        match resource.status.get("phase").and_then(|v| v.as_str()) {
+            Some("Succeeded") => Ok(matches!(self, Self::Succeeded)),
+            Some("Ready") => Ok(matches!(self, Self::Ready)),
+            Some("Failed") => Err(Error::Terminal("Failed")),
+            Some("Cancelled") => Err(Error::Terminal("Cancelled")),
+            Some("Invalid") => Err(Error::Terminal("Invalid")),
+            Some("NeedsReview") => Err(Error::Terminal("NeedsReview")),
+            Some("Deleting") => Err(Error::Deleting),
+            _ => Ok(false),
+        }
     }
 }
 
@@ -80,15 +132,24 @@ impl Client {
         })
     }
 
-    fn check_identity(&self, run: &Resource, name: &str) -> Result<()> {
-        if run.namespace != self.namespace
-            || run.name.is_empty()
-            || run.name != name
-            || run.uid.is_empty()
-        {
+    fn check_name(&self, resource: &Resource, name: &str) -> Result<()> {
+        if resource.namespace != self.namespace || name.trim().is_empty() || resource.name != name {
             return Err(Error::Identity);
         }
-        if !run.deletion_timestamp.is_empty() {
+        Ok(())
+    }
+
+    fn check_identity(&self, resource: &Resource, name: &str) -> Result<()> {
+        self.check_name(resource, name)?;
+        if resource.uid.trim().is_empty() {
+            return Err(Error::Identity);
+        }
+        Ok(())
+    }
+
+    fn check_active(&self, resource: &Resource, name: &str) -> Result<()> {
+        self.check_identity(resource, name)?;
+        if !resource.deletion_timestamp.is_empty() {
             return Err(Error::Deleting);
         }
         Ok(())
@@ -205,7 +266,7 @@ impl Client {
             create_training_run,
             self.create_request(name, spec)?
         )?;
-        self.check_identity(&run, name)?;
+        self.check_active(&run, name)?;
         Ok(run)
     }
 
@@ -217,7 +278,7 @@ impl Client {
             create_prediction_run,
             self.create_request(name, spec)?
         )?;
-        self.check_identity(&run, name)?;
+        self.check_active(&run, name)?;
         Ok(run)
     }
 
@@ -243,47 +304,40 @@ impl Client {
 
     /// Wait for the same training run to succeed. Dropping the future stops local polling.
     pub async fn wait_training_run(&self, run: &Resource, deadline: Instant) -> Result<Resource> {
-        self.wait(run, deadline, || self.get_training_run(&run.name))
-            .await
+        self.wait(run, deadline, WaitFor::Succeeded, || {
+            self.get_training_run(&run.name)
+        })
+        .await
     }
 
     /// Wait for the same prediction run to succeed. Timeout does not cancel remote work.
     pub async fn wait_prediction_run(&self, run: &Resource, deadline: Instant) -> Result<Resource> {
-        self.wait(run, deadline, || self.get_prediction_run(&run.name))
-            .await
+        self.wait(run, deadline, WaitFor::Succeeded, || {
+            self.get_prediction_run(&run.name)
+        })
+        .await
     }
 
     async fn wait<Fut: Future<Output = Result<Resource>>>(
         &self,
-        run: &Resource,
+        original: &Resource,
         deadline: Instant,
+        until: WaitFor,
         get: impl Fn() -> Fut,
     ) -> Result<Resource> {
-        self.check_identity(run, &run.name)?;
+        self.check_active(original, &original.name)?;
         timeout_at(deadline.into(), async {
             loop {
                 if Instant::now() >= deadline {
                     return Err(Error::Deadline);
                 }
                 let current = get().await?;
-                self.check_identity(&current, &run.name)?;
-                if current.uid != run.uid {
+                self.check_active(&current, &original.name)?;
+                if current.uid != original.uid {
                     return Err(Error::Identity);
                 }
-                let observed = current
-                    .status
-                    .get("observedGeneration")
-                    .and_then(|v| v.as_number());
-                if (1..=9_007_199_254_740_991).contains(&current.generation)
-                    && observed == Some(current.generation as f64)
-                {
-                    match current.status.get("phase").and_then(|v| v.as_str()) {
-                        Some("Succeeded") => return Ok(current),
-                        Some("Failed") => return Err(Error::Terminal("Failed")),
-                        Some("Cancelled") => return Err(Error::Terminal("Cancelled")),
-                        Some("Deleting") => return Err(Error::Deleting),
-                        _ => {}
-                    }
+                if until.reached(&current)? {
+                    return Ok(current);
                 }
                 sleep(self.poll_interval).await;
             }
@@ -294,7 +348,7 @@ impl Client {
 
     /// Retrieve the report and verify its training UID. The original report_json is preserved.
     pub async fn get_training_run_report(&self, run: &Resource) -> Result<TrainingReportResponse> {
-        self.check_identity(run, &run.name)?;
+        self.check_active(run, &run.name)?;
         let report = unary!(
             self,
             TrainingServiceClient,
@@ -319,7 +373,7 @@ impl Client {
         offset: u32,
         size: u32,
     ) -> Result<ListArtifactFilesResponse> {
-        self.check_identity(run, &run.name)?;
+        self.check_active(run, &run.name)?;
         if size > 100 {
             return Err(Error::Invalid("file page size exceeds 100"));
         }
@@ -354,7 +408,7 @@ impl Client {
         offset: u64,
         limit: u32,
     ) -> Result<PreviewArtifactResponse> {
-        self.check_identity(run, &run.name)?;
+        self.check_active(run, &run.name)?;
         if digest.is_empty() || limit > 100 {
             return Err(Error::Invalid(
                 "a manifest digest and row limit 0..=100 are required",

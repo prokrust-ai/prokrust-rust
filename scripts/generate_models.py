@@ -21,6 +21,11 @@ NAMES = {
     "IcebergConnectionSpec.catalog.auth": "LakehouseAuth",
     "GCSSelector.kind": "ObjectSelectorKind",
     "S3Selector.kind": "ObjectSelectorKind",
+    "GitHubConnectionSpec.files": "GitHubFile",
+    "DatabricksSelector.kind": "SqlSelectorKind",
+    "PostgresSelector.kind": "SqlSelectorKind",
+    "RedshiftSelector.kind": "SqlSelectorKind",
+    "SnowflakeSelector.kind": "SqlSelectorKind",
     "SyntheticSelector.dataset": "SyntheticDataset",
     "graphSnapshotSource.expected": "ExpectedGraphSource",
     "graphSnapshotSource.expected.output": "ExpectedGraphOutput",
@@ -89,6 +94,8 @@ ORDER = {
 
 
 def pascal(value):
+    if value == "oauthM2M":
+        return "OAuthM2M"
     return "".join(part[:1].upper() + part[1:] for part in re.split("[^a-zA-Z0-9]+", value) if part)
 
 
@@ -176,6 +183,10 @@ class Rust:
                 attrs = [f"rename = {quote(field)}"] if snake(field) != field else []
                 if field not in required:
                     attrs.append('skip_serializing_if = "Option::is_none"')
+                    # A missing connector field and an explicit null are distinct in
+                    # the signed JSON Schemas, especially in auth and selector rules.
+                    if path[0].endswith(("ConnectionSpec", "Selector")) and not fields[field].get("nullable"):
+                        attrs.extend(["default", 'deserialize_with = "non_null"'])
                     typ = f"Option<{typ}>"
                 body += doc(fields[field])
                 if attrs:
@@ -209,7 +220,7 @@ class Rust:
 
     def render(self, source):
         models = source["models"]
-        assert len(source["connections"]) == 6 and len(models) == 27
+        assert len(source["connections"]) == 12 and len(models) == 39
         for name in sorted(models):
             assert self.reference(models[name], (name,)) == name
         digest = sha256(INPUT.read_bytes()).hexdigest()

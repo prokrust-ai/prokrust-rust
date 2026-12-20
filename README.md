@@ -7,12 +7,12 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 ## Read a workspace
 
 With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
-and enable the Tokio runtime. Version `0.3.0` supports all 121 control
+and enable the Tokio runtime. Version `0.4.0` supports all 121 control
 operations and includes typed resource specs and connector selectors.
 
 ```toml
 [dependencies]
-prokrust = "=0.3.0"
+prokrust = "=0.4.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -55,6 +55,12 @@ stores cookies, reads kubeconfig or opens a login flow. Use
 
 ## Author typed resources
 
+**Upgrading from 0.3.0** requires updating exhaustive matches on
+`ConnectionSpec` and `Selector`. Both enums add `Adls`, `Databricks`,
+`GitHub`, `Postgres`, `Redshift` and `Snowflake`. Handle each new variant
+or add a fallback for unsupported providers. When decoding connector JSON,
+omit optional non-nullable fields instead of setting them to `null`.
+
 **Upgrading from 0.2.0** requires changing authoring calls. Replace raw
 JSON specs and connector bytes with types from `prokrust::models`. Use
 `RetryResources` for resource overrides and `Selector` for discovery.
@@ -93,7 +99,7 @@ upgrade the client before editing. Status remains available on the original
 ## Prepare training inputs
 
 Run the `cargo run --example` commands below from a checkout of
-[the v0.3.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.3.0).
+[the v0.4.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.4.0).
 For the [Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
 disposable workspace with Synthetic enabled, compute, artifact storage and
 KSA permission to discover providers, create inputs and read their status.
@@ -115,21 +121,45 @@ Only the submitted preparation can become Ready. The example shares a
 If interrupted, check those names and UIDs before resuming. Resources remain
 in the workspace.
 
-For other providers, choose an enabled form from `list_connector_providers`.
-Use its exact `ConnectionType` with the matching connection spec. Check that
-the provider advertises the selector version before creating a connection.
+For other providers, check `list_connector_providers` for the connection
+type and selector version. This example reads the public
+[UCI Retail customers file](https://github.com/prokrust-ai/datasets/tree/e78434217f72860a6c3c2ba698de0693d5b42c9a/uci-retail/v1)
+with GitHub v1.1.1. Enable the provider and grant the workspace permission
+to use it before creating a connection.
 
 ```rust
-use prokrust::models::{Selector, SyntheticConnectionSpec, SyntheticDataset, SyntheticSelector, TableSource};
+use prokrust::models::{ConnectionSpec, GitHubConnectionSpec, GitHubFile, GitHubSelector, TableSource};
 
-let selector = Selector::from(SyntheticSelector::new(SyntheticDataset::Events));
-let spec = SyntheticConnectionSpec::new(42, 2, 64);
-let connection = client.create_source_connection(kind, "fixture", spec).await?;
-let source = TableSource::new(&connection.name, selector);
+let path = "uci-retail/v1/customers.parquet";
+let file = GitHubFile::new(
+    path,
+    "67b73d2605c5737b04d4c9a78683004bfecd404265f89ac00ad5f82392a45201",
+    68_691,
+);
+let spec = ConnectionSpec::GitHub(GitHubConnectionSpec::new(
+    "prokrust-ai/datasets",
+    "e78434217f72860a6c3c2ba698de0693d5b42c9a",
+    vec![file],
+));
+let kind = spec.connection_type();
+let connection = client.create_source_connection(&kind, "retail-customers", spec).await?;
+let source = TableSource::new(&connection.name, GitHubSelector::new(path));
 ```
+
+For private GitHub repositories, set `credentials_secret_ref` on the
+`GitHubConnectionSpec` to a workspace Secret reference. An Enterprise
+`host` also requires this reference. Follow the
+[GitHub connector guide](https://github.com/prokrust-ai/connector-github/tree/v1.1.1)
+for personal token or App credentials. Keep secret values out of specs.
 
 | Provider | Connection input | Selector configuration |
 | --- | --- | --- |
+| GitHub | `GitHubConnectionSpec` | `GitHubSelector` |
+| Databricks | `DatabricksConnectionSpec` | `DatabricksSelector` |
+| Snowflake | `SnowflakeConnectionSpec` | `SnowflakeSelector` |
+| PostgreSQL | `PostgresConnectionSpec` | `PostgresSelector` |
+| Azure Data Lake Storage | `AdlsConnectionSpec` | `AdlsSelector` |
+| Amazon Redshift | `RedshiftConnectionSpec` | `RedshiftSelector` |
 | Synthetic | `SyntheticConnectionSpec` | `SyntheticSelector` |
 | S3 | `S3ConnectionSpec` | `S3Selector` |
 | GCS | `GCSConnectionSpec` | `GCSSelector` |
@@ -139,10 +169,17 @@ let source = TableSource::new(&connection.name, selector);
 
 `TableSource` derives the API group, kind and selector version from the
 typed configuration. The client rejects mismatches with the registered
-connection type during creation and discovery. The six supported selectors
+connection type during creation and discovery. All twelve selectors
 use `v1`. Probe, browse and inspect send the connection name and UID in this
 workspace. Pass `None` to browse at the root or `Some(&selector)` for a
 parent. Connector inputs are encoded internally.
+
+Databricks, PostgreSQL, Redshift and Snowflake use `SqlSelectorKind::Schema`
+for browsing. To select a table, use `SqlSelectorKind::Table` and set
+`table` to `Some(name)`. Validation checks each provider's identifier rules.
+GitHub and Azure Data Lake Storage use separate path selectors, each tied
+to its own connection kind.
+
 Parse `response_json` as connector ProtoJSON. The generated client handles
 the outer base64 encoding. Use an empty byte slice for the first browse
 page, then decode the connector's `nextPageToken` to bytes for subsequent
@@ -434,7 +471,7 @@ formatting, lints, local HTTPS tests, documentation and packaging. The
 check also compiles the examples against the extracted crate.
 
 [The model schemas](scripts/models.json) pin prokrust-crds 0.43.0 and the
-six published connector descriptors. Run `python3 scripts/generate_models.py`
+twelve published connector descriptors. Run `python3 scripts/generate_models.py`
 with rustfmt 1.97.1 to regenerate `src/generated/models.rs` offline. Use
 `--check` to verify the generated file. The crate includes the validation
 schemas. Consumers need no generator or schema download.

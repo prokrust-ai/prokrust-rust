@@ -7,69 +7,85 @@ use prokrust::{
 };
 use serde_json::{Value, json};
 
+static CONNECTORS: std::sync::LazyLock<Value> =
+    std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../connectors.json")).unwrap());
+
+macro_rules! connector {
+    ($ty:ident) => {
+        serde_json::from_value::<$ty>(CONNECTORS[stringify!($ty)].clone()).unwrap()
+    };
+}
+
+#[test]
+fn core_specs_round_trip_through_protobuf() {
+    macro_rules! round_trip {
+        ($ty:ident) => {{
+            let spec: $ty = specimen(stringify!($ty));
+            let resource = serde_json::from_value(json!({"spec":spec})).unwrap();
+            assert_eq!($ty::from_resource(&resource).unwrap(), spec);
+        }};
+    }
+    round_trip!(ArtifactStoreSpec);
+    round_trip!(BallistaClusterSpec);
+    round_trip!(GraphSnapshotSpec);
+    round_trip!(GraphSpec);
+    round_trip!(InferenceEndpointSpec);
+    round_trip!(PredictionQuerySpec);
+    round_trip!(PredictionRunSpec);
+    round_trip!(ProkrustPolicySpec);
+    round_trip!(SnapshotBuildSpec);
+    round_trip!(SnapshotPreparationSpec);
+    round_trip!(TableSnapshotSpec);
+    round_trip!(TableSpec);
+    round_trip!(TrainingRunSpec);
+    round_trip!(TrainingStudySpec);
+}
+
 fn providers() -> Vec<(ConnectionSpec, Selector)> {
-    let reference = || NameRef::new("read-only");
-    let principal = "arn:aws:iam::123456789012:role/reader";
-    let storage = || LakehouseStorage::new(LakehouseBackend::S3, "bucket", "data/", principal);
-    let s3 = S3ConnectionSpec::new(
-        "bucket",
-        "us-east-1",
-        "data/",
-        "123456789012",
-        principal,
-        reference(),
-    );
-    let mut iceberg = IcebergConnectionSpec::new(storage(), reference());
-    iceberg.metadata_path = Some("metadata/v1.metadata.json".into());
-    let mut paimon = PaimonConnectionSpec::new(storage(), reference());
-    paimon.warehouse_path = Some("warehouse".into());
-    let identity = "reader@fixture-project.iam.gserviceaccount.com";
-    let mut gcs = GCSConnectionSpec::new("bucket", "data/", "123456", identity);
-    gcs.auth_mode = Some(GCSConnectionAuthMode::Impersonation);
-    let mut bq = BigQueryConnectionSpec::new(
-        "fixture-project",
-        "fixture-project",
-        "us",
-        vec!["events".into()],
-        identity,
-    );
-    bq.auth_mode = Some(BigQueryConnectionAuthMode::Impersonation);
+    macro_rules! pair {
+        ($spec:ident, $selector:ident) => {{
+            let spec = connector!($spec);
+            let selector = connector!($selector);
+            let resource = serde_json::from_value(json!({"spec":spec})).unwrap();
+            assert_eq!($spec::from_resource(&resource).unwrap(), spec);
+            (spec.into(), selector.into())
+        }};
+    }
     vec![
-        (
-            SyntheticConnectionSpec::new(0, 1, 0).into(),
-            SyntheticSelector::new(SyntheticDataset::Events).into(),
-        ),
-        (
-            s3.into(),
-            S3Selector::new(ObjectSelectorKind::Object, "data/events.parquet").into(),
-        ),
-        (
-            gcs.into(),
-            GCSSelector::new(ObjectSelectorKind::Prefix, "data/").into(),
-        ),
-        (
-            bq.into(),
-            BigQuerySelector::new(BigQuerySelectorKind::Dataset, "events").into(),
-        ),
-        (
-            iceberg.into(),
-            IcebergSelector {
-                snapshot_id: Some("9007199254740993".into()),
-                ..Default::default()
-            }
-            .into(),
-        ),
-        (paimon.into(), PaimonSelector::new("analytics").into()),
+        pair!(SyntheticConnectionSpec, SyntheticSelector),
+        pair!(S3ConnectionSpec, S3Selector),
+        pair!(GCSConnectionSpec, GCSSelector),
+        pair!(BigQueryConnectionSpec, BigQuerySelector),
+        pair!(IcebergConnectionSpec, IcebergSelector),
+        pair!(PaimonConnectionSpec, PaimonSelector),
+        pair!(GitHubConnectionSpec, GitHubSelector),
+        pair!(AdlsConnectionSpec, AdlsSelector),
+        pair!(DatabricksConnectionSpec, DatabricksSelector),
+        pair!(PostgresConnectionSpec, PostgresSelector),
+        pair!(RedshiftConnectionSpec, RedshiftSelector),
+        pair!(SnowflakeConnectionSpec, SnowflakeSelector),
     ]
 }
 
 #[tokio::test]
 async fn every_provider_uses_its_pinned_wire_type_and_selector() {
     let metadata: Value = serde_json::from_str(include_str!("../../scripts/models.json")).unwrap();
-    let mut mock = Mock::new(tokens(), vec![(200, json!(original())); 12]).await;
-    for (spec, selector) in providers() {
+    let pairs = providers();
+    let mut kinds = std::collections::BTreeSet::new();
+    assert_eq!(
+        pairs.len(),
+        metadata["connections"].as_object().unwrap().len()
+    );
+    assert_eq!(CONNECTORS.as_object().unwrap().len(), 2 * pairs.len());
+    let mut mock = Mock::new(tokens(), vec![(200, json!(original())); 3 * pairs.len()]).await;
+    for (spec, selector) in pairs {
         let kind = spec.connection_type();
+        assert!(kinds.insert(kind.kind.clone()));
         let descriptor = &metadata["connections"][&kind.kind];
+        assert_eq!(
+            json!(selector),
+            CONNECTORS[descriptor["selector"].as_str().unwrap()]
+        );
         assert_eq!(kind.api_version, descriptor["apiVersion"]);
         assert_eq!(selector.connection_type(), kind);
         assert_eq!(selector.schema_version(), descriptor["schemaVersion"]);
@@ -82,6 +98,7 @@ async fn every_provider_uses_its_pinned_wire_type_and_selector() {
             serde_json::from_value(provider_request(&mut mock, "CreateSourceConnection")).unwrap();
         assert_eq!(*request.r#type, kind);
         let encoded: Value = serde_json::from_slice(&request.spec_json).unwrap();
+        assert_eq!(encoded, CONNECTORS[descriptor["spec"].as_str().unwrap()]);
         jsonschema::validator_for(&metadata["models"][descriptor["spec"].as_str().unwrap()])
             .unwrap()
             .validate(&encoded)
@@ -93,6 +110,7 @@ async fn every_provider_uses_its_pinned_wire_type_and_selector() {
             .unwrap();
         let request: InspectConnectorSourceRequest =
             serde_json::from_value(provider_request(&mut mock, "InspectConnectorSource")).unwrap();
+        assert_eq!(*request.connection.r#type, kind);
         assert_eq!(request.selector.schema_version, "v1");
         assert_eq!(
             serde_json::from_slice::<Value>(&request.selector.config_json).unwrap(),
@@ -101,7 +119,12 @@ async fn every_provider_uses_its_pinned_wire_type_and_selector() {
 
         let mut table: TableSpec = specimen("TableSpec");
         table.source = TableSource::new("run", selector.clone());
-        table.validate().unwrap();
+        mock.client
+            .create_table("run", table.clone())
+            .await
+            .unwrap();
+        let create = super::catalog_request(&mut mock, "CreateTable", "run");
+        assert_eq!(create["spec"]["source"], json!(table.source));
         let resource: Resource = serde_json::from_value(json!({"spec":table})).unwrap();
         assert_eq!(
             TableSpec::from_resource(&resource).unwrap().source.selector,
@@ -164,13 +187,14 @@ fn connector_constraints_and_table_discriminators_are_enforced() {
             ..
         })
     ));
+    SyntheticConnectionSpec::new(0, 1, 0).validate().unwrap();
     let mut selector = IcebergSelector {
         table: Some("events".into()),
         ..Default::default()
     };
     assert!(selector.validate().is_err());
     selector.namespace = Some(vec!["sales".into()]);
-    selector.snapshot_id = Some("1234".into());
+    selector.snapshot_id = Some("9007199254740993".into());
     selector.validate().unwrap();
     selector.tag = Some("daily".into());
     assert!(selector.validate().is_err());
@@ -207,4 +231,117 @@ fn connector_constraints_and_table_discriminators_are_enforced() {
         *table.pointer_mut(pointer).unwrap() = json!(value);
         assert!(serde_json::from_value::<TableSpec>(table).is_err());
     }
+}
+
+#[test]
+fn standalone_authentication_conditions_match_the_published_schemas() {
+    let mut github = connector!(GitHubConnectionSpec);
+    github.validate().unwrap();
+    github.host = Some("github.example.com".into());
+    assert!(github.validate().is_err());
+    github.credentials_secret_ref = Some(NameRef::new("github-app"));
+    github.validate().unwrap();
+    github.files[0].sha256.pop();
+    assert!(github.validate().is_err());
+
+    let mut lake = connector!(AdlsConnectionSpec);
+    lake.credentials_secret_ref = None;
+    assert!(lake.validate().is_err());
+    lake.auth_mode = AdlsConnectionAuthMode::Federation;
+    lake.validate().unwrap();
+    lake.credentials_secret_ref = Some(NameRef::new("secret"));
+    assert!(lake.validate().is_err());
+
+    let mut db = connector!(DatabricksConnectionSpec);
+    db.credentials_secret_ref = None;
+    assert!(db.validate().is_err());
+    db.auth_mode = DatabricksConnectionAuthMode::Federation;
+    assert!(db.validate().is_err());
+    db.principal = "11111111-1111-4111-8111-111111111111".into();
+    db.validate().unwrap();
+    db.credentials_secret_ref = Some(NameRef::new("machine"));
+    assert!(db.validate().is_err());
+    db.auth_mode = DatabricksConnectionAuthMode::OAuthM2M;
+    db.validate().unwrap();
+    assert_eq!(json!(db)["authMode"], "oauthM2M");
+
+    let mut pg = connector!(PostgresConnectionSpec);
+    pg.auth_mode = PostgresConnectionAuthMode::Password;
+    pg.validate().unwrap();
+    let mut wire = json!(pg);
+    wire["authMode"] = json!("token");
+    assert!(serde_json::from_value::<PostgresConnectionSpec>(wire).is_err());
+    pg.port = 65536;
+    assert!(pg.validate().is_err());
+
+    let mut rs = connector!(RedshiftConnectionSpec);
+    rs.auth_mode = RedshiftConnectionAuthMode::Iam;
+    assert!(rs.validate().is_err());
+    rs.secret_arn = None;
+    rs.validate().unwrap();
+    rs.auth_mode = RedshiftConnectionAuthMode::SecretsManager;
+    assert!(rs.validate().is_err());
+
+    let mut sf = connector!(SnowflakeConnectionSpec);
+    sf.credentials_secret_ref = Some(NameRef::new("token"));
+    assert!(sf.validate().is_err());
+    sf.auth_mode = SnowflakeConnectionAuthMode::Token;
+    sf.validate().unwrap();
+    sf.credentials_secret_ref = None;
+    assert!(sf.validate().is_err());
+}
+
+#[tokio::test]
+async fn rejects_mismatched_connections_and_malformed_selectors_before_sending() {
+    let mock = Mock::new(tokens(), vec![]).await;
+    let pg = connector!(PostgresConnectionSpec);
+    let kind = ConnectionSpec::from(pg).connection_type();
+    let rs = connector!(RedshiftConnectionSpec);
+    let other: Selector = connector!(RedshiftSelector).into();
+    assert!(matches!(
+        mock.client.create_source_connection(&kind, "run", rs).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        mock.client
+            .inspect_connector_source(&kind, &original(), &other)
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    let mut github = connector!(GitHubConnectionSpec);
+    github.host = Some("github.example.org".into());
+    let auth = ConnectionSpec::from(github);
+    assert!(matches!(
+        mock.client
+            .create_source_connection(&auth.connection_type(), "run", auth)
+            .await,
+        Err(Error::Model { .. })
+    ));
+
+    for invalid in [
+        Selector::from(GitHubSelector::new("../outside.parquet")),
+        AdlsSelector::new("files/readme.txt").into(),
+        DatabricksSelector::new(SqlSelectorKind::Table, "retail").into(),
+        PostgresSelector::new(SqlSelectorKind::Schema, "bad;sql").into(),
+        RedshiftSelector::new(SqlSelectorKind::Schema, "UPPER").into(),
+        SnowflakeSelector::new(SqlSelectorKind::Table, "RETAIL").into(),
+    ] {
+        assert!(invalid.validate().is_err());
+        let mut table: TableSpec = specimen("TableSpec");
+        table.source = TableSource::new("run", invalid);
+        let resource = serde_json::from_value(json!({"spec":table})).unwrap();
+        assert!(TableSpec::from_resource(&resource).is_err());
+        assert!(matches!(
+            mock.client.create_table("run", table).await,
+            Err(Error::Model { .. })
+        ));
+    }
+    let mut schema = PostgresSelector::new(SqlSelectorKind::Schema, "retail");
+    schema.validate().unwrap();
+    schema.table = Some("invoices".into());
+    assert!(schema.validate().is_err());
+    let mut raw = json!(schema);
+    raw["table"] = Value::Null;
+    assert!(serde_json::from_value::<PostgresSelector>(raw).is_err());
+    assert!(mock.calls.is_empty());
 }

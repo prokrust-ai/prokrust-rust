@@ -54,6 +54,14 @@ fn encode<T: Serialize>(model: &T) -> Result<Value> {
     serde_json::to_value(model).map_err(|_| Error::Invalid("invalid model"))
 }
 
+// Serde's default Option decoder collapses null into an omitted field. For
+// non-nullable connector fields, only missing keys may default to None.
+fn non_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    decoder: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(decoder).map(Some)
+}
+
 // Protobuf Struct represents every number as a double. Preserve fractions,
 // recover exact integer fields and reject ambiguous rounded large integers.
 fn normalize(value: &mut Value) -> Result<()> {

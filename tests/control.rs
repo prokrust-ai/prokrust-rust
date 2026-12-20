@@ -70,7 +70,25 @@ async fn receive(
         &data[..]
     };
     let input: Value = serde_json::from_slice(json).unwrap();
-    assert_eq!(input["namespace"], "lab");
+    // Check scope on the wire, including nested activity/diagnostic requests
+    // and the installation-only license operations.
+    if parts.uri.path().ends_with("/GetLicenseActivation") {
+        assert_eq!(input, json!({}));
+    } else if input["scope"] == "LICENSE_REPORT_SCOPE_INSTALLATION" {
+        assert!(parts.uri.path().contains(".LicensingService/"));
+        assert!(input.get("namespace").is_none());
+    } else {
+        let namespace = [
+            "/namespace",
+            "/rootRef/namespace",
+            "/ownerRef/namespace",
+            "/scope/namespace",
+        ]
+        .into_iter()
+        .find_map(|key| input.pointer(key))
+        .expect("workspace namespace");
+        assert_eq!(namespace, "lab");
+    }
     calls
         .send(Call {
             path: parts.uri.path().into(),
@@ -193,13 +211,13 @@ async fn catalog_and_paging_read_a_rotated_token_file() {
             (200, json!({"nextPageToken":"continue/+="})),
             (
                 200,
-                json!({"resources":[{"name":"events","resourceVersion":"001"}]}),
+                json!({"resources":[{"namespace":"lab","uid":"u","name":"events","resourceVersion":"001"}]}),
             ),
             (200, json!({"guidance":"ready"})),
             (200, json!({"providers":[{"id":"example","enabled":true}]})),
-            (200, json!({"name":"events"})),
-            (200, json!({"name":"predict-reading"})),
-            (200, json!({"name":"event-data"})),
+            (200, json!({"namespace":"lab","uid":"u","name":"events"})),
+            (200, json!({"namespace":"lab","uid":"u","name":"predict-reading"})),
+            (200, json!({"namespace":"lab","uid":"u","name":"event-data"})),
             (200, json!({})),
             (200, json!({})),
         ],
@@ -486,3 +504,5 @@ mod inputs;
 mod streams;
 
 mod lifecycle;
+
+mod coverage;

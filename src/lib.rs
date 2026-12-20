@@ -15,8 +15,10 @@ mod operations;
 
 pub use client::{Client, ConnectError, Error, ErrorCode, Result, TokenSource};
 pub use operations::{
-    CascadeDeletion, DeletionReview, PreparationRetry, ResourceKind, ResponseStream, WatchTarget,
+    CascadeDeletion, DeletionReview, DiagnosticScope, MetricQuery, PreparationRetry, ResourceKind,
+    ResponseStream, SnapshotHistory, WatchTarget,
 };
 pub use v1alpha1::{
-    ArtifactFile, ConnectionType, LogTarget, Resource, SourceSelector, WatchEventType,
+    ActivityReference, ArtifactFile, ConnectionType, LicenseReportScope, LogTarget, Resource,
+    SourceSelector, WatchEventType,
 };

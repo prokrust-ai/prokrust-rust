@@ -21,5 +21,5 @@ EOF
 mkdir "$dir/src"
 cp examples/synthetic.rs "$dir/src/main.rs"
 mkdir "$dir/examples"
-cp examples/prepare_synthetic.rs examples/synthetic.json examples/streams.rs examples/review_deletion.rs "$dir/examples/"
+cp examples/prepare_synthetic.rs examples/synthetic.json examples/streams.rs examples/review_deletion.rs examples/diagnostics.rs "$dir/examples/"
 cargo check --bins --examples --manifest-path "$dir/Cargo.toml" --target-dir target

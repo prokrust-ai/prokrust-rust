@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use super::WaitFor;
-use crate::{Client, Error, ErrorCode, Result, v1alpha1::rpc::*, v1alpha1::*};
+use super::{WaitFor, page};
+use crate::{Client, Error, Result, v1alpha1::rpc::*, v1alpha1::*};
 
 const SELECTOR_LIMIT: usize = 64 * 1024;
 
@@ -112,13 +112,7 @@ impl Client {
                 ..Default::default()
             }
         );
-        let page = result.map_err(|error| match error {
-            Error::Rpc(e) if e.code == ErrorCode::OutOfRange => Error::RestartListing(e),
-            other => other,
-        })?;
-        if !token.is_empty() && page.continue_token == token {
-            return Err(Error::StalledCursor);
-        }
+        let page = page(result, token, |p| &p.continue_token)?;
         for resource in &page.connections {
             self.check_identity(resource, &resource.name)?;
         }
@@ -221,18 +215,6 @@ impl Client {
         )
     }
 
-    /// Create a table with a registered connection reference and versioned selector in its spec.
-    pub async fn create_table(&self, name: &str, spec: Value) -> Result<Resource> {
-        let resource = unary!(
-            self,
-            CatalogServiceClient,
-            create_table,
-            self.create_request(name, spec)?
-        )?;
-        self.check_active(&resource, name)?;
-        Ok(resource)
-    }
-
     /// Wait for this table to become Ready at its current generation.
     pub async fn wait_table(&self, table: &Resource, deadline: Instant) -> Result<Resource> {
         self.wait(table, deadline, WaitFor::Ready, || {
@@ -241,48 +223,12 @@ impl Client {
         .await
     }
 
-    /// Create a graph from table references and relations.
-    pub async fn create_graph(&self, name: &str, spec: Value) -> Result<Resource> {
-        let resource = unary!(
-            self,
-            CatalogServiceClient,
-            create_graph,
-            self.create_request(name, spec)?
-        )?;
-        self.check_active(&resource, name)?;
-        Ok(resource)
-    }
-
-    /// Read the current graph by name.
-    pub async fn get_graph(&self, name: &str) -> Result<Resource> {
-        let resource = unary!(
-            self,
-            CatalogServiceClient,
-            get_graph,
-            self.get_request(name)?
-        )?;
-        self.check_identity(&resource, name)?;
-        Ok(resource)
-    }
-
     /// Wait for this graph to become Ready at its current generation.
     pub async fn wait_graph(&self, graph: &Resource, deadline: Instant) -> Result<Resource> {
         self.wait(graph, deadline, WaitFor::Ready, || {
             self.get_graph(&graph.name)
         })
         .await
-    }
-
-    /// Create a prediction query against a graph.
-    pub async fn create_prediction_query(&self, name: &str, spec: Value) -> Result<Resource> {
-        let resource = unary!(
-            self,
-            CatalogServiceClient,
-            create_prediction_query,
-            self.create_request(name, spec)?
-        )?;
-        self.check_active(&resource, name)?;
-        Ok(resource)
     }
 
     /// Wait for this prediction query to become Ready at its current generation.
@@ -308,18 +254,6 @@ impl Client {
         )?;
         self.check_name(&preview, name)?;
         Ok(preview)
-    }
-
-    /// Submit a snapshot preparation once. Pass its returned identity to the wait.
-    pub async fn create_snapshot_preparation(&self, name: &str, spec: Value) -> Result<Resource> {
-        let resource = unary!(
-            self,
-            CatalogServiceClient,
-            create_snapshot_preparation,
-            self.create_request(name, spec)?
-        )?;
-        self.check_active(&resource, name)?;
-        Ok(resource)
     }
 
     /// Wait for this preparation to become Ready at its current generation.

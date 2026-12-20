@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use serde_json::Value;
+use crate::models::{ConnectionSpec, Selector, SnapshotPreparationSpec};
 
 use super::{WaitFor, page};
 use crate::{Client, Error, Result, v1alpha1::rpc::*, v1alpha1::*};
@@ -18,37 +18,16 @@ pub(super) fn connection_type(kind: &ConnectionType) -> Result<ConnectionType> {
     Ok(kind.clone())
 }
 
-// Keep the original bytes, including integers outside the Struct range.
-// Validation against a particular provider's schema belongs to the server.
-fn json_object(bytes: &[u8], limit: usize) -> Result<()> {
-    if bytes.len() > limit
-        || !matches!(serde_json::from_slice::<Value>(bytes), Ok(Value::Object(_)))
-    {
-        return Err(Error::Invalid(
-            "expected a JSON object within the provider size limit",
-        ));
-    }
-    Ok(())
-}
-
-fn selector(input: &SourceSelector) -> Result<SourceSelector> {
-    if input.schema_version.trim().is_empty() {
-        return Err(Error::Invalid("selector schema version is required"));
-    }
-    json_object(&input.config_json, SELECTOR_LIMIT)?;
-    Ok(input.clone())
-}
-
 impl Client {
-    /// Create one connection using an advertised type and a complete UTF-8 JSON spec.
+    /// Create one connection using an advertised type and its matching typed spec.
     pub async fn create_source_connection(
         &self,
         kind: &ConnectionType,
         name: &str,
-        spec_json: &[u8],
+        spec: impl Into<ConnectionSpec>,
     ) -> Result<Resource> {
         let identity = self.get_request(name)?;
-        json_object(spec_json, 256 * 1024)?;
+        let spec_json = spec.into().bytes(kind)?;
         let resource = unary!(
             self,
             ProviderCatalogServiceClient,
@@ -57,7 +36,7 @@ impl Client {
                 namespace: identity.namespace,
                 r#type: connection_type(kind)?.into(),
                 name: identity.name,
-                spec_json: spec_json.to_vec(),
+                spec_json,
                 ..Default::default()
             }
         )?;
@@ -171,7 +150,7 @@ impl Client {
         &self,
         kind: &ConnectionType,
         connection: &Resource,
-        parent: Option<&SourceSelector>,
+        parent: Option<&Selector>,
         size: u32,
         token: &[u8],
     ) -> Result<ConnectorDiscoveryResponse> {
@@ -187,7 +166,7 @@ impl Client {
             BrowseConnectorSourcesRequest {
                 namespace: self.namespace.clone(),
                 connection: self.connection_ref(kind, connection)?.into(),
-                parent: parent.map(selector).transpose()?.into(),
+                parent: parent.map(|s| s.wire(kind)).transpose()?.into(),
                 page_size: size,
                 page_token: token.to_vec(),
                 ..Default::default()
@@ -200,7 +179,7 @@ impl Client {
         &self,
         kind: &ConnectionType,
         connection: &Resource,
-        source: &SourceSelector,
+        source: &Selector,
     ) -> Result<ConnectorDiscoveryResponse> {
         unary!(
             self,
@@ -209,7 +188,7 @@ impl Client {
             InspectConnectorSourceRequest {
                 namespace: self.namespace.clone(),
                 connection: self.connection_ref(kind, connection)?.into(),
-                selector: selector(source)?.into(),
+                selector: source.wire(kind)?.into(),
                 ..Default::default()
             }
         )
@@ -245,7 +224,11 @@ impl Client {
 
     /// Preview dependencies and placement without submitting work. This advisory
     /// result has no persisted UID and cannot be passed to a wait.
-    pub async fn preview_snapshot_preparation(&self, name: &str, spec: Value) -> Result<Resource> {
+    pub async fn preview_snapshot_preparation(
+        &self,
+        name: &str,
+        spec: SnapshotPreparationSpec,
+    ) -> Result<Resource> {
         let preview = unary!(
             self,
             CatalogServiceClient,

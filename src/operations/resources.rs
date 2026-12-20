@@ -1,6 +1,6 @@
 //! Core resources, snapshot history and artifact reads.
 
-use serde_json::Value;
+use crate::models;
 
 use super::{page, streams::sha256_digest};
 use crate::{Client, Error, ResourceKind, Result, v1alpha1::rpc::*, v1alpha1::*};
@@ -58,9 +58,9 @@ macro_rules! preview {
 }
 
 macro_rules! create {
-    ($service:ident, $method:ident) => {
+    ($service:ident, $method:ident, $spec:ident) => {
         /// Submit the full spec once and verify the new resource's name, namespace and UID.
-        pub async fn $method(&self, name: &str, spec: Value) -> Result<Resource> {
+        pub async fn $method(&self, name: &str, spec: models::$spec) -> Result<Resource> {
             let resource = unary!(self, $service, $method, self.create_request(name, spec)?)?;
             self.check_active(&resource, name)?;
             Ok(resource)
@@ -80,9 +80,9 @@ macro_rules! get {
 }
 
 macro_rules! setup {
-    ($create:ident, $get:ident) => {
+    ($create:ident, $get:ident, $spec:ident) => {
         /// Create the workspace singleton named default with the full spec.
-        pub async fn $create(&self, spec: Value) -> Result<Resource> {
+        pub async fn $create(&self, spec: models::$spec) -> Result<Resource> {
             let resource = unary!(
                 self,
                 CatalogServiceClient,
@@ -135,21 +135,61 @@ pub(super) fn model_run_uid(model: &Resource) -> Result<&str> {
 }
 
 impl Client {
-    setup!(create_artifact_store, get_artifact_store);
-    setup!(create_ballista_cluster, get_ballista_cluster);
-    setup!(create_prokrust_policy, get_prokrust_policy);
+    setup!(create_artifact_store, get_artifact_store, ArtifactStoreSpec);
+    setup!(
+        create_ballista_cluster,
+        get_ballista_cluster,
+        BallistaClusterSpec
+    );
+    setup!(
+        create_prokrust_policy,
+        get_prokrust_policy,
+        ProkrustPolicySpec
+    );
 
-    create!(CatalogServiceClient, create_table);
-    create!(CatalogServiceClient, create_graph);
-    create!(CatalogServiceClient, create_prediction_query);
-    create!(CatalogServiceClient, create_snapshot_preparation);
-    create!(CatalogServiceClient, create_graph_snapshot);
-    create!(CatalogServiceClient, create_snapshot_build);
-    create!(CatalogServiceClient, create_table_snapshot);
-    create!(PredictionServiceClient, create_prediction_run);
-    create!(PredictionServiceClient, create_inference_endpoint);
-    create!(TrainingServiceClient, create_training_run);
-    create!(TrainingServiceClient, create_training_study);
+    create!(CatalogServiceClient, create_table, TableSpec);
+    create!(CatalogServiceClient, create_graph, GraphSpec);
+    create!(
+        CatalogServiceClient,
+        create_prediction_query,
+        PredictionQuerySpec
+    );
+    create!(
+        CatalogServiceClient,
+        create_snapshot_preparation,
+        SnapshotPreparationSpec
+    );
+    create!(
+        CatalogServiceClient,
+        create_graph_snapshot,
+        GraphSnapshotSpec
+    );
+    create!(
+        CatalogServiceClient,
+        create_snapshot_build,
+        SnapshotBuildSpec
+    );
+    create!(
+        CatalogServiceClient,
+        create_table_snapshot,
+        TableSnapshotSpec
+    );
+    create!(
+        PredictionServiceClient,
+        create_prediction_run,
+        PredictionRunSpec
+    );
+    create!(
+        PredictionServiceClient,
+        create_inference_endpoint,
+        InferenceEndpointSpec
+    );
+    create!(TrainingServiceClient, create_training_run, TrainingRunSpec);
+    create!(
+        TrainingServiceClient,
+        create_training_study,
+        TrainingStudySpec
+    );
 
     get!(CatalogServiceClient, get_table);
     get!(CatalogServiceClient, get_graph);

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use serde_json::Value;
+use crate::models::Model;
 use tokio::time::{sleep, timeout_at};
 
 use crate::{Client, Error, ErrorCode, Result, v1alpha1::rpc::*, v1alpha1::*};
@@ -34,22 +34,8 @@ pub use lifecycle::{CascadeDeletion, DeletionReview, PreparationRetry, ResourceK
 pub use resources::SnapshotHistory;
 pub use streams::{ResponseStream, WatchTarget};
 
-fn validate_numbers(value: &Value) -> Result<()> {
-    match value {
-        Value::Array(items) => items.iter().try_for_each(validate_numbers),
-        Value::Object(fields) => fields.values().try_for_each(validate_numbers),
-        Value::Number(n) if n.as_f64().is_none_or(|f| f.abs() > 9_007_199_254_740_991.0) => Err(
-            Error::Invalid("spec number outside the exact Struct integer range"),
-        ),
-        _ => Ok(()),
-    }
-}
-
-fn json_struct(spec: Value) -> Result<buffa_types::Struct> {
-    if !spec.is_object() {
-        return Err(Error::Invalid("spec must be a JSON object"));
-    }
-    validate_numbers(&spec)?;
+fn json_struct(spec: impl Model) -> Result<buffa_types::Struct> {
+    let spec = spec.checked()?;
     serde_json::from_value(spec).map_err(|_| Error::Invalid("invalid protobuf Struct"))
 }
 
@@ -135,7 +121,7 @@ impl Client {
         })
     }
 
-    fn create_request(&self, name: &str, spec: Value) -> Result<CreateResourceRequest> {
+    fn create_request(&self, name: &str, spec: impl Model) -> Result<CreateResourceRequest> {
         let identity = self.get_request(name)?;
         let spec = json_struct(spec)?;
         Ok(CreateResourceRequest {

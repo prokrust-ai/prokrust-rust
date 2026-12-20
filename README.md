@@ -7,12 +7,12 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 ## Read a workspace
 
 With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
-and enable the Tokio runtime. Version `0.2.0` includes all 121 supported
-control operations.
+and enable the Tokio runtime. Version `0.3.0` supports all 121 control
+operations and includes typed resource specs and connector selectors.
 
 ```toml
 [dependencies]
-prokrust = "=0.2.0"
+prokrust = "=0.3.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -53,10 +53,47 @@ Missing or invalid input fails locally. The client never follows redirects,
 stores cookies, reads kubeconfig or opens a login flow. Use
 `Client::with_roots` and a `rustls::RootCertStore` for a private root CA.
 
+## Author typed resources
+
+**Upgrading from 0.2.0** requires changing authoring calls. Replace raw
+JSON specs and connector bytes with types from `prokrust::models`. Use
+`RetryResources` for resource overrides and `Selector` for discovery.
+
+Each create, preview and full replacement accepts its matching
+`prokrust::models` spec. Constructors take required fields. Set optional
+fields to `Some(value)` to send them, including explicit zero or false.
+`None` omits a field so the service can apply defaults.
+
+```rust
+use prokrust::models::{NameRef, PredictionQuerySpec};
+
+let spec = PredictionQuerySpec::new(
+    NameRef::new("event-graph"),
+    "PREDICT events.reading FOR EACH events.event_id",
+);
+spec.validate()?;
+let query = client.create_prediction_query("predict-reading", spec).await?;
+let saved = PredictionQuerySpec::from_resource(&query)?;
+assert_eq!(saved.graph_ref.name, "event-graph");
+```
+
+Models support Serde and use the Kubernetes field names and enum spellings
+on the wire. Each call validates the model locally before sending a request.
+The SDK checks required shapes, field bounds, patterns and connector schema
+conditions. Kubernetes CEL rules, workspace policy, permissions and
+cross-resource constraints are enforced by the service.
+
+Use `TrainingRunSpec::from_resource(&run)`, `ModelSpec::from_resource(&model)`
+or the matching spec type to read back the full definition. The SDK rejects
+unknown fields during typed decoding to prevent losing settings during an
+update. If the server returns a newer schema, keep the original resource and
+upgrade the client before editing. Status remains available on the original
+`Resource`. The server creates Model resources.
+
 ## Prepare training inputs
 
 Run the `cargo run --example` commands below from a checkout of
-[the v0.2.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.2.0).
+[the v0.3.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.3.0).
 For the [Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
 disposable workspace with Synthetic enabled, compute, artifact storage and
 KSA permission to discover providers, create inputs and read their status.
@@ -70,7 +107,7 @@ cargo run --locked --example prepare_synthetic
 The example discovers the registered connection type and default selector,
 creates `fixture`, waits for runtime and artifact access, then calls the
 advertised probe, browse and inspect operations. It uses the Synthetic
-`events` dataset for both tables in [synthetic.json](examples/synthetic.json).
+`events` dataset for both tables, using a typed selector and column mappings.
 It waits for `events`, `reference`, `event-graph` and `predict-reading`, then
 previews and submits `event-data`. Preview is advisory and returns no UID.
 Only the submitted preparation can become Ready. The example shares a
@@ -78,14 +115,34 @@ Only the submitted preparation can become Ready. The example shares a
 If interrupted, check those names and UIDs before resuming. Resources remain
 in the workspace.
 
-For other providers, choose an enabled descriptor from
-`list_connector_providers`. Use the exact `ConnectionType` from a connection
-form and a supported selector schema version. Follow each form's
-`schema_json` when constructing the provider-specific JSON object.
-Pass UTF-8 bytes for the connection spec and `SourceSelector::config_json`.
-The client validates object shape and size, then sends the original bytes.
-The service validates the provider schema. Probe, browse and inspect require
-a connection resource from this namespace and send its name and UID.
+For other providers, choose an enabled form from `list_connector_providers`.
+Use its exact `ConnectionType` with the matching connection spec. Check that
+the provider advertises the selector version before creating a connection.
+
+```rust
+use prokrust::models::{Selector, SyntheticConnectionSpec, SyntheticDataset, SyntheticSelector, TableSource};
+
+let selector = Selector::from(SyntheticSelector::new(SyntheticDataset::Events));
+let spec = SyntheticConnectionSpec::new(42, 2, 64);
+let connection = client.create_source_connection(kind, "fixture", spec).await?;
+let source = TableSource::new(&connection.name, selector);
+```
+
+| Provider | Connection input | Selector configuration |
+| --- | --- | --- |
+| Synthetic | `SyntheticConnectionSpec` | `SyntheticSelector` |
+| S3 | `S3ConnectionSpec` | `S3Selector` |
+| GCS | `GCSConnectionSpec` | `GCSSelector` |
+| BigQuery | `BigQueryConnectionSpec` | `BigQuerySelector` |
+| Iceberg | `IcebergConnectionSpec` | `IcebergSelector` |
+| Paimon | `PaimonConnectionSpec` | `PaimonSelector` |
+
+`TableSource` derives the API group, kind and selector version from the
+typed configuration. The client rejects mismatches with the registered
+connection type during creation and discovery. The six supported selectors
+use `v1`. Probe, browse and inspect send the connection name and UID in this
+workspace. Pass `None` to browse at the root or `Some(&selector)` for a
+parent. Connector inputs are encoded internally.
 Parse `response_json` as connector ProtoJSON. The generated client handles
 the outer base64 encoding. Use an empty byte slice for the first browse
 page, then decode the connector's `nextPageToken` to bytes for subsequent
@@ -120,9 +177,8 @@ inspection. Clean up only the resources created by your test.
 | Train | `create_training_run`, `get_training_run`, `list_training_runs`, `wait_training_run`, `get_training_run_report` |
 | Score | `create_prediction_run`, `get_prediction_run`, `list_prediction_runs`, `wait_prediction_run`, `list_prediction_run_files`, `preview_prediction_run` |
 
-- For table, graph, query, preparation and run creates, pass the complete
-  CRD spec as a `serde_json::Value` object. Use strings
-  for string fields such as training seeds. Protobuf Struct integers must
+- Pass the complete typed spec. Training seeds and resource quantities
+  are strings. Protobuf Struct integers must
   be within ±9,007,199,254,740,991. Reports retain their exact
   `report_json` text and support opt-in `parse_report()`.
 - Unary calls and stream setup time out after 30 seconds by default.
@@ -142,7 +198,7 @@ inspection. Clean up only the resources created by your test.
 ## Explore a workspace
 
 Read the current resource before using its UID to request reports or
-diagnostics. Pass a full JSON spec to each create method. Workspace setup
+diagnostics. Pass a complete typed spec to each create method. Workspace setup
 calls use the name `default` automatically.
 
 | Resource | Client methods |
@@ -281,10 +337,10 @@ the same read. You can also construct a `prokrust::Resource` from
 Kubernetes metadata.
 
 ```rust
-let current = prokrust::Resource {
-    namespace, name, uid, resource_version, ..Default::default()
-};
-let updated = client.update_table(&current, complete_table_spec).await?;
+let current = client.get_table("events").await?;
+let mut spec = prokrust::models::TableSpec::from_resource(&current)?;
+spec.primary_key = "event_id".into();
+let updated = client.update_table(&current, spec).await?;
 let titled = client.set_resource_title(prokrust::ResourceKind::Table, &updated, "Events").await?;
 ```
 
@@ -310,8 +366,11 @@ registered `ConnectionType` and current resource to `delete_source_connection`.
 ### Retry a failed build
 
 For a TableSnapshot or GraphSnapshot, call `retry_snapshot` with its kind,
-resource, request ID, optional resources and optional placement template
-name. This RPC uses the snapshot UID and returns a separate SnapshotBuild.
+resource, request ID, optional `RetryResources` and optional placement
+template name. `RetryResources` allows requests only, limits only or both.
+Use string maps of Kubernetes quantities. The same type supplies per-step
+overrides to `preparation_retry`. This RPC uses the snapshot UID and
+returns a separate SnapshotBuild.
 The client verifies the build's request ID and snapshot reference. Use 8–64
 lowercase ASCII letters, digits or hyphens for a new request ID. Reuse it
 only for the same snapshot and settings after an uncertain outcome.
@@ -371,7 +430,19 @@ The schema's 16 legacy connection operations, `InspectSource` and
 Consumers build from ordinary crates.io dependencies without Buf or protoc.
 Maintainers use Rust 1.97.1 with rustfmt and Clippy, a native C toolchain,
 CMake and Python 3.11 or later. Run `scripts/check.sh` to check generation,
-formatting, lints, local HTTPS tests, documentation and packaging.
+formatting, lints, local HTTPS tests, documentation and packaging. The
+check also compiles the examples against the extracted crate.
+
+[The model schemas](scripts/models.json) pin prokrust-crds 0.43.0 and the
+six published connector descriptors. Run `python3 scripts/generate_models.py`
+with rustfmt 1.97.1 to regenerate `src/generated/models.rs` offline. Use
+`--check` to verify the generated file. The crate includes the validation
+schemas. Consumers need no generator or schema download.
+
+For a schema upgrade, review and update the chart and descriptor checksum
+pins in [extract_models.py](scripts/extract_models.py). Run
+`python3 scripts/extract_models.py` with Helm and PyYAML 6, then regenerate
+the Rust models. Review the new types and their wire fixtures.
 
 To refresh the generated modules, update [sdk.lock.json](sdk.lock.json)
 and the corresponding [generator pins](scripts/generate.py), then run

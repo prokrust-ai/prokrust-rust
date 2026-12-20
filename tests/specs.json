@@ -1,0 +1,457 @@
+{
+  "SnapshotBuildSpec": {
+    "request": {
+      "requestId": "retry-001",
+      "ordinal": 1,
+      "snapshotRef": {
+        "kind": "TableSnapshot",
+        "name": "events-snapshot",
+        "uid": "f5d66dad-e2ca-5db3-8ea8-7569d0eaa226"
+      },
+      "dataRequestDigest": "sha256:fda8e2881d694c1a37a2bd187acc3c9b1e0b31fd202c091901ba7ce1c8a5e93b"
+    }
+  },
+  "SnapshotPreparationSpec": {
+    "graphRef": {
+      "name": "events-graph"
+    },
+    "coverage": {
+      "completeThrough": "2026-05-12T10:00:00Z"
+    },
+    "tables": {
+      "events": {
+        "snapshotTemplate": {}
+      }
+    }
+  },
+  "BallistaClusterSpec": {
+    "artifactStoreRef": {
+      "name": "default"
+    },
+    "release": "54.1.0",
+    "schedulerImage": "registry.example.org/prokrust/ballista-scheduler@sha256:122df0051c9bdd9b1b3d1a7966f599d9e54e58eb672f17a17c79cbce9c6d46c2",
+    "executorImage": "registry.example.org/prokrust/ballista-executor@sha256:7ed65b0c95ea5ce8fc43e6d443fce976ef0d0c8c80a52540addeab943e28021a",
+    "executorReplicas": 2,
+    "targetPartitions": 8,
+    "maxConcurrentProducers": 1,
+    "executor": {
+      "vcores": 2,
+      "memoryPool": "1GiB",
+      "resources": {
+        "requests": {
+          "cpu": "2",
+          "memory": "2Gi"
+        }
+      }
+    }
+  },
+  "ArtifactStoreSpec": {
+    "storage": {
+      "backend": "S3",
+      "s3": {
+        "bucket": "analytics-artifacts",
+        "region": "us-east-1",
+        "prefix": "artifacts/",
+        "forcePathStyle": false,
+        "tls": {
+          "verify": true
+        },
+        "auth": {
+          "type": "Secret",
+          "secretRef": {
+            "name": "artifact-access",
+            "accessKeyIdKey": "AWS_ACCESS_KEY_ID",
+            "secretAccessKeyKey": "AWS_SECRET_ACCESS_KEY"
+          }
+        }
+      }
+    },
+    "publication": "ManifestLast",
+    "retentionPolicy": "Retain"
+  },
+  "ProkrustPolicySpec": {
+    "authorization": {
+      "connectionProfile": "seaweedfs",
+      "connections": {
+        "rules": []
+      }
+    },
+    "admission": {
+      "graph": {
+        "nodesMax": 1000,
+        "edgesMax": 2000,
+        "shards": {
+          "objectBytesMax": 67108864,
+          "arrowBufferBytesMax": 67108864,
+          "nodeRowsMax": 1000,
+          "destinationNodesMax": 1000,
+          "edgesMax": 2000
+        }
+      },
+      "training": {
+        "model": {
+          "hiddenDimensionMin": 1,
+          "hiddenDimensionMax": 256,
+          "layersMin": 1,
+          "layersMax": 8,
+          "fanoutPerLayerMin": 1,
+          "fanoutPerLayerMax": 64,
+          "batchSizeMin": 1,
+          "batchSizeMax": 256,
+          "maxEpochsMin": 1,
+          "maxEpochsMax": 100,
+          "earlyStoppingPatienceMin": 1,
+          "earlyStoppingPatienceMax": 20,
+          "dropoutMin": 0.0,
+          "dropoutMaxExclusive": 1.0,
+          "learningRateMinExclusive": 0.0,
+          "learningRateMax": 1.0
+        },
+        "maxNullLabelRatio": 0.0
+      },
+      "prediction": {
+        "outputPartitionsMin": 1,
+        "outputPartitionsMax": 64
+      },
+      "serving": {
+        "minReplicas": 1,
+        "maxReplicas": 2,
+        "maxBatchSize": 256,
+        "maxTimeoutSeconds": 30
+      }
+    },
+    "execution": {
+      "contractVersion": "prokrust.policy/v3",
+      "release": {
+        "mode": "Qualification",
+        "lock": {
+          "uri": "s3://analytics-artifacts/release.json",
+          "digest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6"
+        }
+      },
+      "identities": {
+        "artifactStoreProbe": "prokrust-artifact-store-probe",
+        "artifactWriter": "prokrust-artifact-writer",
+        "ballistaClusterController": "prokrust-ballista-cluster-controller",
+        "ballistaHealthProbe": "prokrust-ballista-health-probe",
+        "batchPredictor": "prokrust-batch-predictor",
+        "connectionProbe": "prokrust-connection-probe",
+        "controllerManager": "prokrust-controller-manager",
+        "graphMaterializer": "prokrust-graph-materializer",
+        "kserveRuntime": "prokrust-kserve-runtime",
+        "predictionMaterializer": "prokrust-prediction-materializer",
+        "tableMaterializer": "prokrust-table-materializer",
+        "tableStaging": "prokrust-table-staging",
+        "trainer": "prokrust-trainer",
+        "trainingMaterializer": "prokrust-training-materializer",
+        "workflowExecutor": "prokrust-workflow-executor"
+      },
+      "images": {
+        "operator": "registry.example.org/prokrust/operator@sha256:06e55b633481f7bb072957eabcf110c972e86691c3cfedabe088024bffe42f23",
+        "dataJob": "registry.example.org/prokrust/data-job@sha256:5b341b40565ace30da9461f2a32430ec79f101f1289fccecfb8d132cdf51338f",
+        "trainer": "registry.example.org/prokrust/trainer@sha256:06ea17a8981d25b0315ff17bd1ebad3d95c15a3f8b764eaadb93612d9b61a54e",
+        "batchPredictor": "registry.example.org/prokrust/batch-predictor@sha256:6824b071f29e418004eca4057dbc64ada241abfdb0850873f9568b32d7904fb9",
+        "modelServer": "registry.example.org/prokrust/model-server@sha256:880827c4ec2457db331b0172c47a85dd87b845cf71b2b11e453cd81d847399cd",
+        "ballistaScheduler": "registry.example.org/prokrust/ballista-scheduler@sha256:122df0051c9bdd9b1b3d1a7966f599d9e54e58eb672f17a17c79cbce9c6d46c2",
+        "ballistaExecutor": "registry.example.org/prokrust/ballista-executor@sha256:7ed65b0c95ea5ce8fc43e6d443fce976ef0d0c8c80a52540addeab943e28021a"
+      },
+      "programs": {
+        "tableSnapshot": {
+          "programId": "prokrust.table-snapshot",
+          "version": "2"
+        },
+        "graphSnapshot": {
+          "programId": "prokrust.graph-snapshot",
+          "version": "1"
+        },
+        "trainingRun": {
+          "programId": "prokrust.training-run",
+          "version": "1"
+        },
+        "predictionRun": {
+          "programId": "prokrust.prediction-run",
+          "version": "1"
+        }
+      },
+      "serving": {
+        "runtime": {
+          "name": "prokrust",
+          "specDigest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6"
+        }
+      },
+      "ballista": {
+        "clusterName": "default",
+        "release": "54.1.0",
+        "upstreamCommit": "cccccccccccccccccccccccccccccccccccccccc",
+        "configurationDigest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6",
+        "crateVersions": {
+          "ballista": "54.1.0",
+          "datafusion": "54.1.0",
+          "arrow": "58.3.0",
+          "parquet": "58.3.0",
+          "objectStore": "0.13.2"
+        },
+        "serviceAccounts": {
+          "scheduler": "prokrust-ballista-scheduler",
+          "executor": "prokrust-ballista-executor"
+        },
+        "ports": {
+          "workflowGrpc": 50050,
+          "workflowRest": 50050,
+          "executorFlight": 50051,
+          "executorShuffle": 50052
+        },
+        "maxConcurrentProducers": 1
+      },
+      "controller": {}
+    }
+  },
+  "TableSpec": {
+    "source": {
+      "connectionRef": {
+        "apiVersion": "sources.prokrust.ai/v1beta1",
+        "kind": "SyntheticConnection",
+        "name": "source"
+      },
+      "selector": {
+        "schemaVersion": "v1",
+        "config": {
+          "dataset": "events"
+        }
+      }
+    },
+    "columns": [
+      {
+        "name": "event_id",
+        "physicalType": "Utf8",
+        "semanticType": "Id",
+        "feature": false
+      },
+      {
+        "name": "value",
+        "physicalType": "Float64",
+        "semanticType": "Numerical",
+        "feature": true
+      }
+    ],
+    "primaryKey": "event_id",
+    "featureTimePolicy": "Static"
+  },
+  "TableSnapshotSpec": {
+    "data": {
+      "tableRef": {
+        "name": "events",
+        "uid": "17bfeac6-baf4-5465-ae61-1fcd073ab5f2",
+        "generation": 1,
+        "semanticDigest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6"
+      },
+      "expectedTableDigest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6",
+      "coverage": {
+        "completeThrough": "2026-05-12T10:00:00Z"
+      },
+      "source": {
+        "mode": "ResolveCurrent"
+      }
+    }
+  },
+  "GraphSpec": {
+    "tables": {
+      "events": {
+        "tableRef": {
+          "name": "events"
+        }
+      }
+    },
+    "relations": []
+  },
+  "GraphSnapshotSpec": {
+    "data": {
+      "graphRef": {
+        "name": "events-graph",
+        "uid": "07a43e9d-0b29-5681-a27f-3eeb77e209be",
+        "generation": 1,
+        "semanticDigest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6"
+      },
+      "expectedGraphDigest": "sha256:4c4ed1afbfdaa1e4c3bf7bbb82d730cecb7e384da91eea4f3cc093fd545524d6",
+      "formatVersion": "prokrust.graph/v2",
+      "samplerVersion": "prokrust.sampler/v1",
+      "tableSnapshots": {
+        "events": {
+          "name": "events-snapshot",
+          "uid": "f5d66dad-e2ca-5db3-8ea8-7569d0eaa226",
+          "artifactDigest": "sha256:a24f9f019381d4c071608fa7ed700a44ea2879f0d1ae614069668671e13af510",
+          "dataIdentity": "sha256:8a2144119702b4ffb0b24b311c4667ce8e22cdcc420c24b8abe5b7f0d87099ad"
+        }
+      }
+    }
+  },
+  "PredictionQuerySpec": {
+    "graphRef": {
+      "name": "events-graph"
+    },
+    "pql": "PREDICT events.value FOR EACH events.event_id"
+  },
+  "TrainingRunSpec": {
+    "queryRef": {
+      "name": "value-query"
+    },
+    "graphSnapshotSource": {
+      "kind": "SnapshotPreparation",
+      "name": "prepare-events"
+    },
+    "split": {
+      "type": "HashRatio",
+      "train": 0.7,
+      "validation": 0.15,
+      "test": 0.15
+    },
+    "model": {
+      "family": "HeteroCountTimeV2",
+      "hiddenDimension": 4,
+      "layers": 1,
+      "fanout": [
+        2
+      ],
+      "temporalStrategy": "Last",
+      "validationMetric": "Mae",
+      "dropout": 0,
+      "learningRate": 0.01,
+      "batchSize": 16,
+      "maxEpochs": 2,
+      "earlyStoppingPatience": 0
+    },
+    "cpuWorkers": 1,
+    "resources": {
+      "requests": {
+        "cpu": "250m",
+        "memory": "512Mi",
+        "ephemeral-storage": "512Mi"
+      },
+      "limits": {
+        "cpu": "500m",
+        "memory": "2Gi",
+        "ephemeral-storage": "2Gi"
+      }
+    },
+    "seed": "42",
+    "evaluationMode": "Full"
+  },
+  "TrainingStudySpec": {
+    "template": {
+      "queryRef": {
+        "name": "value-query"
+      },
+      "graphSnapshotSource": {
+        "kind": "SnapshotPreparation",
+        "name": "prepare-events"
+      },
+      "split": {
+        "type": "HashRatio",
+        "train": 0.7,
+        "validation": 0.15,
+        "test": 0.15
+      },
+      "model": {
+        "family": "HeteroCountTimeV2",
+        "hiddenDimension": 4,
+        "layers": 1,
+        "fanout": [
+          2
+        ],
+        "temporalStrategy": "Last",
+        "validationMetric": "Mae",
+        "dropout": 0,
+        "learningRate": 0.01,
+        "batchSize": 16,
+        "maxEpochs": 2,
+        "earlyStoppingPatience": 0
+      },
+      "cpuWorkers": 1,
+      "resources": {
+        "requests": {
+          "cpu": "250m",
+          "memory": "512Mi",
+          "ephemeral-storage": "512Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "2Gi",
+          "ephemeral-storage": "2Gi"
+        }
+      }
+    },
+    "objective": "ValidationLoss",
+    "seeds": [
+      "42",
+      "43"
+    ],
+    "grid": {
+      "samplingPlans": [
+        {
+          "layers": 2,
+          "fanout": [
+            4,
+            2
+          ]
+        }
+      ]
+    },
+    "maxTrials": 2,
+    "maxConcurrentTrials": 1
+  },
+  "PredictionRunSpec": {
+    "modelSource": {
+      "kind": "TrainingRun",
+      "name": "train-values"
+    },
+    "graphSnapshotSource": {
+      "kind": "SnapshotPreparation",
+      "name": "prepare-events"
+    },
+    "resources": {
+      "requests": {
+        "cpu": "250m",
+        "memory": "512Mi",
+        "ephemeral-storage": "512Mi"
+      },
+      "limits": {
+        "cpu": "500m",
+        "memory": "2Gi",
+        "ephemeral-storage": "2Gi"
+      }
+    },
+    "output": {
+      "format": "Parquet",
+      "partitionCount": 1
+    }
+  },
+  "InferenceEndpointSpec": {
+    "modelSource": {
+      "kind": "TrainingRun",
+      "name": "train-values"
+    },
+    "graphSnapshotSource": {
+      "kind": "SnapshotPreparation",
+      "name": "prepare-events"
+    },
+    "resources": {
+      "requests": {
+        "cpu": "250m",
+        "memory": "512Mi",
+        "ephemeral-storage": "512Mi"
+      },
+      "limits": {
+        "cpu": "500m",
+        "memory": "2Gi",
+        "ephemeral-storage": "2Gi"
+      }
+    },
+    "deploymentMode": "Standard",
+    "replicas": {
+      "min": 1,
+      "max": 1
+    },
+    "timeoutSeconds": 30,
+    "maxBatchSize": 32
+  }
+}

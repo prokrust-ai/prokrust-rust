@@ -1,15 +1,24 @@
 //! Prepare the inputs for the Synthetic training example in a fresh workspace.
-use std::{error::Error, time::Instant};
+use std::{collections::BTreeMap, error::Error, time::Instant};
 
-use prokrust::{Client, Resource, SourceSelector};
-use serde_json::{Value, json};
+use prokrust::{Client, Resource, models::*};
+use serde_json::Value;
+
+fn quantities(cpu: &str, memory: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("cpu".into(), cpu.into()),
+        ("memory".into(), memory.into()),
+        ("ephemeral-storage".into(), memory.into()),
+    ])
+}
 
 fn record(resource: &Resource) {
     println!("Created {} UID {}", resource.name, resource.uid);
 }
 
 pub async fn prepare(client: &Client, deadline: Instant) -> Result<(), Box<dyn Error>> {
-    let specs: Value = serde_json::from_str(include_str!("synthetic.json"))?;
+    let spec = SyntheticConnectionSpec::new(42, 2, 64);
+    let selector = Selector::from(SyntheticSelector::new(SyntheticDataset::Events));
     let catalog = client.list_connector_providers().await?;
     let provider = catalog
         .providers
@@ -20,7 +29,7 @@ pub async fn prepare(client: &Client, deadline: Instant) -> Result<(), Box<dyn E
         .connections
         .iter()
         .filter_map(|form| form.r#type.as_option())
-        .find(|kind| kind.kind == "SyntheticConnection")
+        .find(|kind| **kind == selector.connection_type())
         .ok_or("missing SyntheticConnection form")?;
     let version = &provider
         .selectors
@@ -29,8 +38,11 @@ pub async fn prepare(client: &Client, deadline: Instant) -> Result<(), Box<dyn E
         .ok_or("missing default Synthetic selector")?
         .schema_version;
 
+    if version != selector.schema_version() {
+        return Err("the advertised Synthetic selector needs a different SDK version".into());
+    }
     let connection = client
-        .create_source_connection(kind, "fixture", &serde_json::to_vec(&specs["fixture"])?)
+        .create_source_connection(kind, "fixture", spec)
         .await?;
     record(&connection);
     let connection = client
@@ -56,11 +68,6 @@ pub async fn prepare(client: &Client, deadline: Instant) -> Result<(), Box<dyn E
         );
     }
     if supports("inspect") {
-        let selector = SourceSelector {
-            schema_version: version.clone(),
-            config_json: serde_json::to_vec(&specs["events"]["source"]["selector"]["config"])?,
-            ..Default::default()
-        };
         let source = client
             .inspect_connector_source(kind, &connection, &selector)
             .await?;
@@ -68,30 +75,86 @@ pub async fn prepare(client: &Client, deadline: Instant) -> Result<(), Box<dyn E
         println!("Estimated rows: {}", info["metadata"]["estimatedRows"]);
     }
 
-    for name in ["events", "reference"] {
-        let mut spec = specs[name].clone();
-        // Table specs refer to a connection by type and name. Discovery uses its UID too.
-        spec["source"]["connectionRef"] = json!({
-            "apiVersion": kind.api_version, "kind": kind.kind, "name": connection.name
+    let source = TableSource::new(&connection.name, selector);
+    let value = TableColumn::new(
+        "reading",
+        PhysicalType::Float64,
+        SemanticType::Numerical,
+        false,
+    );
+    let day = TableColumn::new("day", PhysicalType::Utf8, SemanticType::Categorical, true);
+    for (name, column, input) in [("events", value, "value"), ("reference", day, "event_time")] {
+        let id = TableColumn::new("event_id", PhysicalType::Utf8, SemanticType::Id, false);
+        let mapping = IngestionColumn::new(
+            &column.name,
+            IngestionSource {
+                name: Some(input.into()),
+                ..Default::default()
+            },
+        );
+        let mut spec = TableSpec::new(
+            source.clone(),
+            vec![id, column],
+            "event_id",
+            FeatureTimePolicy::Static,
+        );
+        spec.ingestion = Some(TableIngestion {
+            columns: Some(vec![mapping]),
+            ..Default::default()
         });
-        spec["source"]["selector"]["schemaVersion"] = json!(version);
         let table = client.create_table(name, spec).await?;
         record(&table);
         client.wait_table(&table, deadline).await?;
     }
 
+    let aliases = ["events", "reference"];
+    let tables = aliases
+        .into_iter()
+        .map(|name| (name.into(), GraphTable::new(NameRef::new(name))))
+        .collect();
+    let relation = GraphRelation::new(
+        "events-reference",
+        RelationEnd::new("events", "event_id"),
+        RelationEnd::new("reference", "event_id"),
+        MissingDestination::Error,
+    );
     let graph = client
-        .create_graph("event-graph", specs["event-graph"].clone())
+        .create_graph("event-graph", GraphSpec::new(tables, vec![relation]))
         .await?;
     record(&graph);
     client.wait_graph(&graph, deadline).await?;
+    let query = PredictionQuerySpec::new(
+        NameRef::new(&graph.name),
+        "PREDICT events.reading FOR EACH events.event_id",
+    );
     let query = client
-        .create_prediction_query("predict-reading", specs["predict-reading"].clone())
+        .create_prediction_query("predict-reading", query)
         .await?;
     record(&query);
     client.wait_prediction_query(&query, deadline).await?;
 
-    let intent = &specs["event-data"];
+    let resources = ResourceRequirements {
+        requests: quantities("250m", "512Mi"),
+        limits: Some(quantities("1", "2Gi")),
+    };
+    let table = PreparationTable {
+        snapshot_template: Some(SnapshotTemplate::default()),
+        ..Default::default()
+    };
+    let mut intent = SnapshotPreparationSpec::new(
+        SnapshotCoverage::new("2026-02-01T00:00:00Z"),
+        SnapshotPreparationGraphRef::new(&graph.name),
+        aliases
+            .into_iter()
+            .map(|name| (name.into(), table.clone()))
+            .collect(),
+    );
+    intent.execution = Some(PreparationExecution {
+        max_concurrent_table_builds: Some(1),
+        table_resources: Some(resources.clone()),
+        graph_resources: Some(resources),
+        ..Default::default()
+    });
     let preview = client
         .preview_snapshot_preparation("event-data", intent.clone())
         .await?;
@@ -103,7 +166,7 @@ pub async fn prepare(client: &Client, deadline: Instant) -> Result<(), Box<dyn E
         println!("Preview: {advice}");
     }
     let preparation = client
-        .create_snapshot_preparation("event-data", intent.clone())
+        .create_snapshot_preparation("event-data", intent)
         .await?;
     record(&preparation);
     client

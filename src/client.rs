@@ -26,7 +26,7 @@ pub enum Error {
     Identity,
     #[error("resource is being deleted")]
     Deleting,
-    #[error("run reached terminal phase {0}")]
+    #[error("resource reached terminal phase {0}")]
     Terminal(&'static str),
     #[error("the server returned a nonadvancing page cursor")]
     StalledCursor,

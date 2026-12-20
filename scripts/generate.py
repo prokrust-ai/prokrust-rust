@@ -9,7 +9,7 @@ from pathlib import Path
 import tarfile
 from urllib.request import urlopen
 
-# control-proto v0.6.0-rc.5 (72890eda661cc158532c3143100f9769a52c205b).
+# control-proto v0.6.0 (72890eda661cc158532c3143100f9769a52c205b).
 COMMIT = "92e6761fccc14994bafa43be7758cc1e"
 GENERATED = Path(__file__).resolve().parents[1] / "src" / "generated"
 ARCHIVES = {

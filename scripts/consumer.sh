@@ -19,4 +19,6 @@ tokio = { version = "1", features = ["macros", "rt"] }
 EOF
 mkdir "$dir/src"
 cp examples/synthetic.rs "$dir/src/main.rs"
-cargo check --manifest-path "$dir/Cargo.toml" --target-dir target
+mkdir "$dir/examples"
+cp examples/prepare_synthetic.rs examples/synthetic.json "$dir/examples/"
+cargo check --bins --examples --manifest-path "$dir/Cargo.toml" --target-dir target

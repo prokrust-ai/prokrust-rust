@@ -439,3 +439,5 @@ async fn invalid_input_is_rejected_locally() {
     ));
     assert!(mock.calls.is_empty());
 }
+
+mod inputs;

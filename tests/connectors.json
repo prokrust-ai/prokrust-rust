@@ -1,0 +1,204 @@
+{
+  "SyntheticConnectionSpec": {
+    "seed": 42,
+    "partitions": 2,
+    "rowsPerPartition": 64
+  },
+  "SyntheticSelector": {
+    "dataset": "events"
+  },
+  "S3ConnectionSpec": {
+    "bucket": "events-bucket",
+    "bucketOwner": "123456789012",
+    "region": "us-east-1",
+    "expectedPrincipalArn": "arn:aws:iam::123456789012:role/example-reader",
+    "credentialsSecretRef": {
+      "name": "source-reader"
+    },
+    "prefix": "events/"
+  },
+  "S3Selector": {
+    "kind": "object",
+    "path": "events/part.parquet"
+  },
+  "GCSConnectionSpec": {
+    "bucket": "events-bucket",
+    "bucketProjectNumber": "123456789",
+    "expectedServiceAccountEmail": "reader@example-project.iam.gserviceaccount.com",
+    "authMode": "impersonation",
+    "prefix": "events/"
+  },
+  "GCSSelector": {
+    "kind": "prefix",
+    "path": "events/"
+  },
+  "BigQueryConnectionSpec": {
+    "billingProject": "example-project",
+    "project": "example-project",
+    "location": "us",
+    "expectedServiceAccountEmail": "reader@example-project.iam.gserviceaccount.com",
+    "datasets": [
+      "events"
+    ],
+    "authMode": "impersonation"
+  },
+  "BigQuerySelector": {
+    "kind": "table",
+    "dataset": "events",
+    "table": "readings"
+  },
+  "IcebergConnectionSpec": {
+    "storage": {
+      "backend": "s3",
+      "bucket": "events-bucket",
+      "prefix": "events/",
+      "expectedPrincipal": "arn:aws:iam::123456789012:role/example-reader",
+      "region": "us-east-1"
+    },
+    "metadataPath": "metadata/table.json",
+    "credentialsSecretRef": {
+      "name": "source-reader"
+    }
+  },
+  "IcebergSelector": {
+    "namespace": [
+      "sales"
+    ],
+    "table": "events"
+  },
+  "PaimonConnectionSpec": {
+    "storage": {
+      "backend": "s3",
+      "bucket": "events-bucket",
+      "prefix": "events/",
+      "expectedPrincipal": "arn:aws:iam::123456789012:role/example-reader",
+      "region": "us-east-1"
+    },
+    "warehousePath": "warehouse",
+    "credentialsSecretRef": {
+      "name": "source-reader"
+    }
+  },
+  "PaimonSelector": {
+    "database": "sales",
+    "table": "events"
+  },
+  "GitHubConnectionSpec": {
+    "repository": "prokrust-ai/datasets",
+    "commit": "e78434217f72860a6c3c2ba698de0693d5b42c9a",
+    "files": [
+      {
+        "path": "uci-retail/v1/customers.parquet",
+        "sha256": "67b73d2605c5737b04d4c9a78683004bfecd404265f89ac00ad5f82392a45201",
+        "bytes": 68691
+      },
+      {
+        "path": "uci-retail/v1/products.parquet",
+        "sha256": "90cb89d7b460f084f411fe1d1bf8ba9d72fcc51a397c063f7ca7efbd8d03aa2d",
+        "bytes": 64160
+      },
+      {
+        "path": "uci-retail/v1/invoices.parquet",
+        "sha256": "0e592b868a2624637cd3889684773275307292e49a35c926d418bc2020e8bfc9",
+        "bytes": 541046
+      },
+      {
+        "path": "uci-retail/v1/invoice_lines.parquet",
+        "sha256": "13995f173d21d01d2fa573954ceb66d8e564bdf4ff5877f30821dda3077a084b",
+        "bytes": 5099505
+      }
+    ]
+  },
+  "GitHubSelector": {
+    "path": "uci-retail/v1/customers.parquet"
+  },
+  "AdlsConnectionSpec": {
+    "accountName": "exampleretail",
+    "fileSystem": "datasets",
+    "tenantId": "11111111-1111-4111-8111-111111111111",
+    "clientId": "22222222-2222-4222-8222-222222222222",
+    "files": [
+      "uci-retail/v1/customers.parquet",
+      "uci-retail/v1/products.parquet",
+      "uci-retail/v1/invoices.parquet",
+      "uci-retail/v1/invoice_lines.parquet"
+    ],
+    "authMode": "clientSecret",
+    "credentialsSecretRef": {
+      "name": "adls-reader"
+    }
+  },
+  "AdlsSelector": {
+    "path": "uci-retail/v1/customers.parquet"
+  },
+  "DatabricksConnectionSpec": {
+    "workspaceHost": "dbc-1234abcd-1234.cloud.databricks.com",
+    "warehouseId": "0123456789abcdef",
+    "catalog": "main",
+    "schemas": [
+      "retail"
+    ],
+    "authMode": "token",
+    "principal": "analyst@example.org",
+    "credentialsSecretRef": {
+      "name": "retail-reader"
+    }
+  },
+  "DatabricksSelector": {
+    "kind": "table",
+    "schema": "retail",
+    "table": "invoices"
+  },
+  "PostgresConnectionSpec": {
+    "host": "reader.db.example.org",
+    "port": 5432,
+    "database": "analytics",
+    "role": "retail_reader",
+    "schemas": [
+      "retail"
+    ],
+    "authMode": "clientCertificate",
+    "credentialsSecretRef": {
+      "name": "retail-reader"
+    }
+  },
+  "PostgresSelector": {
+    "kind": "table",
+    "schema": "retail",
+    "table": "invoices"
+  },
+  "RedshiftConnectionSpec": {
+    "region": "us-east-1",
+    "roleArn": "arn:aws:iam::123456789012:role/retail-reader",
+    "targetType": "cluster",
+    "targetName": "analytics-dev",
+    "database": "analytics",
+    "schemas": [
+      "retail"
+    ],
+    "expectedUser": "retail_reader",
+    "authMode": "secretsManager",
+    "secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:retail-reader-aBc123"
+  },
+  "RedshiftSelector": {
+    "kind": "table",
+    "schema": "retail",
+    "table": "invoices"
+  },
+  "SnowflakeConnectionSpec": {
+    "accountHost": "example-retail.snowflakecomputing.com",
+    "warehouse": "READ_WH",
+    "role": "RETAIL_READER",
+    "database": "DEMO",
+    "schemas": [
+      "RETAIL"
+    ],
+    "expectedUser": "PROKRUST_READER",
+    "authMode": "federation"
+  },
+  "SnowflakeSelector": {
+    "kind": "table",
+    "schema": "RETAIL",
+    "table": "INVOICES"
+  }
+}

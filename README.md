@@ -7,13 +7,12 @@ Connect JSON over HTTPS and requires a Kubernetes ServiceAccount (KSA) token.
 ## Read a workspace
 
 With Rust 1.97 or later, add [prokrust from crates.io](https://crates.io/crates/prokrust)
-and enable the Tokio runtime. This release candidate includes the initial
-15 workspace and run RPCs. For all 121 supported operations, use this
-checkout as a Cargo path dependency.
+and enable the Tokio runtime. Version `0.1.0` includes all 121 supported
+control operations.
 
 ```toml
 [dependencies]
-prokrust = "=0.1.0-rc.2"
+prokrust = "=0.1.0"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -56,8 +55,9 @@ stores cookies, reads kubeconfig or opens a login flow. Use
 
 ## Prepare training inputs
 
-Input authoring is available from this checkout. For the full
-[Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
+Run the `cargo run --example` commands below from a checkout of
+[the v0.1.0 source](https://github.com/prokrust-ai/prokrust-rust/tree/v0.1.0).
+For the [Synthetic quickstart](examples/prepare_synthetic.rs), use an enrolled,
 disposable workspace with Synthetic enabled, compute, artifact storage and
 KSA permission to discover providers, create inputs and read their status.
 The connector runtime also needs access to the workspace artifact store.
@@ -97,7 +97,7 @@ requests. Connection lists use a separate string `continue_token`.
 disposable workspace. It assumes an existing `predict-reading` query and a
 ready `event-data` snapshot preparation for the Synthetic dataset. The
 workspace needs compute and artifact storage. With the three environment
-variables set, run this command from a checkout.
+variables set, run the example.
 
 ```sh
 cargo run --locked --example synthetic
@@ -141,10 +141,9 @@ inspection. Clean up only the resources created by your test.
 
 ## Explore a workspace
 
-The following methods are available from this checkout. Read the current
-resource before using its UID to request reports or diagnostics. Pass a
-full JSON spec to each create method. Workspace setup calls use the name
-`default` automatically.
+Read the current resource before using its UID to request reports or
+diagnostics. Pass a full JSON spec to each create method. Workspace setup
+calls use the name `default` automatically.
 
 | Resource | Client methods |
 | --- | --- |
@@ -214,9 +213,8 @@ after a denial.
 
 ## Watch resources, read logs and verify downloads
 
-These methods are available from this checkout. The
-[streaming example](examples/streams.rs) uses the PredictionRun name and
-UID recorded at creation. Set `RUN_UID` to that UID and run each command
+The [streaming example](examples/streams.rs) uses the PredictionRun name
+and UID recorded at creation. Set `RUN_UID` to that UID and run each command
 independently. The logs command prints up to 20 lines from the first
 available target. Use it where that output is safe to display.
 
@@ -277,10 +275,10 @@ the partial download.
 
 ## Change or retire a resource
 
-Lifecycle helpers are available from this checkout. Use the resource from
-a current read or watch. Most writes require its namespace, name, UID and
-opaque `resource_version`. Keep all four from the same read. You can also
-construct a `prokrust::Resource` from Kubernetes metadata.
+Use the resource from a current read or watch. Most writes require its
+namespace, name, UID and opaque `resource_version`. Keep all four from
+the same read. You can also construct a `prokrust::Resource` from
+Kubernetes metadata.
 
 ```rust
 let current = prokrust::Resource {
